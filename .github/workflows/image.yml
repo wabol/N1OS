@@ -1,4 +1,4 @@
-name: N1OS USB image
+name: N1OS USB and eMMC
 on:
   push:
     branches: [main, master]
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and test the public USB image
+      - name: Build and test USB boot and eMMC installation
         shell: bash
         run: |
           set -euo pipefail
@@ -64,6 +64,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
-            --title "N1OS $GITHUB_REF_NAME · Phicomm N1 USB" \
-            --notes "Debian 13 arm64 · USB only. Read the first-login instructions in README.md / 首次登录请阅读 README.zh-CN.md。请勿写入 eMMC。" \
+            --title "N1OS $GITHUB_REF_NAME · Phicomm N1 USB + eMMC" \
+            --notes "Boot from USB and follow README.md. Installing to eMMC erases both partitions. Back up first. / 从 U 盘启动，按 README.zh-CN.md 安装。写入 eMMC 会清空两个分区，请先备份。" \
             "n1os-$GITHUB_REF_NAME-debian13-arm64-phicomm-n1-usb.img.xz" SHA256SUMS packages.tsv

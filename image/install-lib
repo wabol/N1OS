@@ -1,0 +1,27 @@
+# Functions shared by the installer and regular-file tests. Never write a whole disk.
+geometry() {
+    [[ $* == '512 15269888 139264 1046528 1638400 13631488' ]]
+}
+preflight() {
+    (cd "$payload" && sha256sum --strict -c SHA256SUMS) || return 1
+    local kind bytes digest
+    for kind in root fat; do
+        bytes=6979321856
+        if [[ $kind == fat ]]; then bytes=535822336; fi
+        [[ $(gzip -dc "$payload/emmc.$kind.gz" | wc -c) == "$bytes" ]] || return 1
+        digest=$(gzip -dc "$payload/emmc.$kind.gz" | sha256sum) || return 1
+        grep -Fxq "${digest%% *}  emmc.$kind" "$payload/raw.sha256" || return 1
+    done
+}
+deploy() {
+    local kind=$1 target=$2 bytes=$3 digest
+    [[ $kind:$target:$bytes == "root:$p2:6979321856" || $kind:$target:$bytes == "fat:$p1:535822336" ]] || return 1
+    validate "$target" "$bytes" || return 1
+    echo "Writing $target. Keep power connected."
+    unlock "$target" || return 1
+    gzip -dc "$payload/emmc.$kind.gz" | dd of="$target" bs=1M iflag=fullblock oflag=nofollow conv=fsync,notrunc${sparse:-} status=none || return 1
+    lock "$target" || return 1
+    digest=$(dd if="$target" bs=1M iflag=direct status=none | sha256sum) || return 1
+    grep -Fxq "${digest%% *}  emmc.$kind" "$payload/raw.sha256" || return 1
+    echo "Verified $kind ${digest%% *}"
+}

@@ -1,0 +1,118 @@
+#!/bin/bash
+# Phicomm N1 only. Never accept a user-supplied disk path or auto-install at boot.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+fail() { echo "STOP: $*" >&2; exit 1; }
+[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || fail 'Usage: sudo n1-install-emmc [--check]'
+[[ $EUID == 0 ]] || fail 'Run with sudo'
+[[ $(tr -d '\0' </proc/device-tree/model) == 'Phicomm N1' ]] || fail 'Expected a Phicomm N1'
+grep -Fxq 'amlogic,s905d' < <(tr '\0' '\n' </proc/device-tree/compatible) || fail 'Expected S905D'
+payload=/usr/local/lib/n1-install
+cd "$payload"
+source "$payload/lib"
+sparse=''
+exec 8>/run/n1-install-emmc.lock
+flock -n 8 || fail 'Another install is running'
+shopt -s nullglob
+usb_root() {
+    local src parent
+    src=$(findmnt -nro SOURCE /) || return 1
+    [[ $src =~ ^/dev/sd[a-z]+2$ && $(findmnt -nro LABEL /) == N1ROOT &&
+       $(findmnt -nro UUID /) == "$(</etc/n1-root-uuid)" && $(findmnt -nro SOURCE -T "$payload") == "$src" ]] || return 1
+    parent=$(lsblk -ndo PKNAME "$src") || return 1
+    [[ $parent =~ ^sd[a-z]+$ && $(lsblk -ndo TRAN "/dev/$parent") == usb ]] || return 1
+    grep -Fqw n1os.source=usb /proc/cmdline || return 1
+    grep -Fqw modprobe.blacklist=meson_gx_mmc /proc/cmdline || return 1
+    [[ -f /etc/udev/rules.d/00-n1-mmc.rules && $(wc -l </proc/swaps) == 1 ]]
+}
+usb_root || fail 'Boot the N1OS USB image with no active swap'
+modprobe meson_gx_mmc
+for i in {1..80}; do
+    cards=(/sys/block/mmcblk[0-9]/device/type)
+    if (( ${#cards[@]} == 1 )); then break; fi
+    sleep .25
+done
+udevadm settle --timeout=20
+cards=(/sys/block/mmcblk[0-9]/device/type)
+(( ${#cards[@]} == 1 )) || fail 'Expected one internal MMC device'
+disk=${cards[0]%/device/type}
+disk=${disk##*/}
+[[ $disk =~ ^mmcblk[0-9]$ ]] || fail 'Unexpected device'
+base=/sys/block/$disk
+dev=/dev/$disk
+p1=${dev}p1
+p2=${dev}p2
+cid=$(<"$base/device/cid")
+[[ $cid =~ ^[0-9a-fA-F]{32}$ ]] || fail 'Missing hardware identity'
+identity() {
+    local n h nodes=("/sys/class/block/$disk"*)
+    usb_root || return 1
+    [[ $(<"$base/device/type") == MMC && $(<"$base/removable") == 0 && $(<"$base/device/cid") == "$cid" &&
+       $(readlink -f "$base/device") == */d0074000.mmc/* && ${#nodes[@]} == 5 ]] || return 1
+    for n in "$dev" "$p1" "$p2" "${dev}boot0" "${dev}boot1"; do
+        [[ -b $n && ! -L $n ]] || return 1
+        local sys=/sys/class/block/${n##*/}
+        h=("$sys"/holders/*)
+        [[ ${#h[@]} == 0 && $(<"$sys/ro") == 1 && $(blockdev --getro "$n") == 1 ]] || return 1
+        if grep -Fq " $(<"$sys/dev") " /proc/self/mountinfo; then return 1; fi
+    done
+    geometry "$(blockdev --getss "$dev")" "$(<"$base/size")" \
+        "$(<"$base/${disk}p1/start")" "$(<"$base/${disk}p1/size")" \
+        "$(<"$base/${disk}p2/start")" "$(<"$base/${disk}p2/size")" || return 1
+    [[ $(blkid -p -s PTTYPE -o value "$dev") == dos ]]
+}
+legacy() {
+    [[ $(blkid -p -s TYPE -o value "$p1") == vfat && $(blkid -p -s TYPE -o value "$p2") == ext4 ]]
+}
+reserved() {
+    dd if="$dev" bs=1M count=68 status=none | sha256sum || return 1
+    dd if="$dev" bs=1M skip=579 count=221 status=none | sha256sum || return 1
+    sha256sum "${dev}boot0" "${dev}boot1"
+}
+validate() {
+    identity || return 1
+    [[ $(blockdev --getsize64 "$1") == "$2" && $(reserved) == "$before" ]]
+}
+armed=no
+relock() {
+    local n
+    if [[ $armed == yes ]]; then
+        for n in "$p2" "$p1" "$dev"; do
+            blockdev --setro "$n" || echo "LOCK FAILED $n" >&2
+        done
+    fi
+}
+unlock() {
+    [[ $armed == yes && ( $1 == "$p1" || $1 == "$p2" ) ]] || return 1
+    blockdev --setrw "$dev" && blockdev --setrw "$1" && [[ $(blockdev --getro "$1") == 0 ]]
+}
+lock() {
+    blockdev --setro "$1" && blockdev --setro "$dev" && identity
+}
+identity || fail 'Unsupported or busy eMMC. Requires the N1 7456 MiB MBR layout with read-only 511 MiB and 6656 MiB partitions. No changes made.'
+legacy || fail 'Expected FAT32 and ext4 partitions. No changes made.'
+echo "Detected N1 eMMC: $dev ($(cat "$base/device/name"))"
+lsblk -o NAME,SIZE,RO,FSTYPE,LABEL,MOUNTPOINT "$dev"
+echo 'WARNING: Installing erases BOTH eMMC partitions, including all existing system and user data.'
+echo 'Back up your data first. Keep power and the USB drive connected during installation.'
+echo '警告：安装会清空 eMMC 两个分区上的原系统和所有用户数据。请先备份，安装时切勿断电或拔盘。'
+before=$(reserved)
+echo 'Checking payloads. This may take a few minutes.'
+preflight || fail 'Corrupt installation image'
+if [[ ${1:-} == --check ]]; then
+    echo 'PASS preflight. No data written to eMMC.'
+    exit 0
+fi
+[[ -t 0 && -t 1 ]] || fail 'Interactive terminal required'
+echo "Type INSTALL $disk to erase $p1 and $p2, or press Enter to cancel."
+read -rt 300 answer || fail 'Expired or cancelled'
+[[ $answer == "INSTALL $disk" ]] || fail 'Cancelled'
+identity && legacy || fail 'Target changed'
+trap relock EXIT
+trap 'exit 1' HUP INT TERM
+armed=yes
+deploy root "$p2" 6979321856 || fail 'Root deployment failed. Keep the USB for recovery.'
+deploy fat "$p1" 535822336 || fail 'Boot deployment failed. Keep the USB for recovery.'
+identity && legacy && [[ $(reserved) == "$before" ]] || fail 'Final verification failed'
+echo 'PASS eMMC installation verified. Run sudo poweroff, unplug power, remove USB, then reconnect power.'

@@ -52,6 +52,8 @@ printf '\nN1OS | Phicomm N1 | Debian 13 USB\nFirst local login: n1os / n1os. Cha
 chroot /rootfs /usr/sbin/visudo -c
 chroot /rootfs dpkg-query -W -f='${binary:Package}\t${Version}\n' >"$work/packages.tsv"
 cd "$work"
+test -z "$(find /rootfs \( -name '.ssh' -o -name 'authorized_keys*' -o -name 'ssh_host_*' -o -name 'operator.pub' \) -print -quit)"
+bash /image/emmc
 mkdir fat
 cp /u-boot.ext fat/u-boot.ext
 cp "${kernels[0]}" fat/Image

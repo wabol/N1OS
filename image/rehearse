@@ -1,0 +1,42 @@
+#!/bin/bash
+# No block devices or privileged mounts. Use the same payload and readback code.
+set -euo pipefail
+payload=/rootfs/usr/local/lib/n1-install
+source "$payload/lib"
+bash -n /rootfs/usr/local/sbin/n1-install-emmc
+geometry 512 15269888 139264 1046528 1638400 13631488
+if geometry 512 15269888 139264 1046528 1638399 13631488; then exit 1; fi
+mkdir test
+p1=$PWD/test/fat
+p2=$PWD/test/root
+truncate -s 511M "$p1"
+truncate -s 6656M "$p2"
+validate() { [[ -f $1 && ! -L $1 && $(stat -c %s "$1") == "$2" ]]; }
+unlock() { [[ -f $1 && ! -b $1 ]]; }
+lock() { [[ -f $1 && ! -b $1 ]]; }
+sparse=,sparse
+if deploy root "$p1" 6979321856 || deploy fat "$p1" 100; then exit 1; fi
+mkdir bad
+cp "$payload/SHA256SUMS" bad/
+printf 'bad' > bad/emmc.root.gz
+if (payload=$PWD/bad; preflight) >/dev/null 2>&1; then exit 1; fi
+preflight
+deploy root "$p2" 6979321856
+deploy fat "$p1" 535822336
+echo 'PASS target, size, geometry and corruption rejection; clean regular-file readback'
+truncate -s 8G test/sd
+sfdisk test/sd <<'MBR'
+label: dos
+unit: sectors
+start=139264, size=1046528, type=c, bootable
+start=1638400, size=13631488, type=83
+MBR
+dd if="$p1" of=test/sd bs=1M seek=68 conv=sparse,notrunc status=none
+dd if="$p2" of=test/sd bs=1M seek=800 conv=sparse,notrunc status=none
+mkdir test/recovered
+mcopy -i test/sd@@71303168 '::*' test/recovered/
+cd test
+tail -c +73 recovered/boot.scr >boot.cmd
+cmp boot.cmd ../internal.cmd
+tail -c +65 recovered/uInitrd >recovered/initrd
+python3 /image/console.py sd emmc

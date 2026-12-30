@@ -6,7 +6,14 @@ ip -br -4 addr
 lsblk -o NAME,SIZE,LABEL,MOUNTPOINT
 echo "SSH: $(systemctl is-active ssh.service || true)"
 if [ -r /etc/ssh/ssh_host_ed25519_key.pub ]; then ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; fi
-test "$(findmnt -nro LABEL /)" = N1ROOT
-grep -Fqw n1os.source=usb /proc/cmdline
-test ! -d /sys/module/meson_gx_mmc
-echo 'N1OS USB root verified'
+test "$(findmnt -nro UUID /)" = "$(cat /etc/n1-root-uuid)"
+case "$(findmnt -nro LABEL /)" in
+    N1ROOT)
+        grep -Fqw n1os.source=usb /proc/cmdline
+        echo 'N1OS USB root verified' ;;
+    N1ROOT_INT)
+        grep -Fqw n1os.source=emmc /proc/cmdline
+        findmnt -nro SOURCE / | grep -Eq '^/dev/mmcblk[0-9]+p2$'
+        echo 'N1OS eMMC root verified' ;;
+    *) exit 1 ;;
+esac

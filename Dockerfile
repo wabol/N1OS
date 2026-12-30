@@ -13,6 +13,11 @@ RUN test "$(dpkg --print-architecture)" = arm64 && echo "$REFRESH" && \
     useradd -m -G sudo -s /bin/bash n1os && echo 'n1os:n1os' | chpasswd && \
     chage -d 0 n1os && passwd -l root && truncate -s 0 /etc/machine-id
 
+# Keep the USB initrd separate. Only the internal installation needs MMC at boot.
+RUN cp /boot/initrd.img-* /usb.initrd && \
+    printf '%s\n' fixed gpio-regulator pwm-meson pwm-regulator meson-gx-mmc ext4 meson-drm meson-dw-hdmi leds-gpio >> /etc/initramfs-tools/modules && \
+    update-initramfs -u -k all
+
 FROM debian:trixie-slim
 RUN apt-get -o Acquire::Retries=4 update && apt-get install -y --no-install-recommends \
     ca-certificates curl dosfstools fdisk mtools e2fsprogs u-boot-tools python3 xz-utils qemu-system-arm \

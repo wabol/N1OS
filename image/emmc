@@ -1,0 +1,61 @@
+#!/bin/bash
+# Build fresh filesystems from the clean Debian root before adding USB-only tools.
+set -euo pipefail
+export LC_ALL=C
+rootid=$(cat /proc/sys/kernel/random/uuid)
+serial=$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-8 | tr a-f A-F)
+[[ $rootid != "$ROOTID" && "${serial:0:4}-${serial:4}" != "$BOOTID" ]]
+mkdir internal
+sed -i 's/Debian 13 USB/Debian 13 eMMC/' /rootfs/etc/issue
+mv /rootfs/usb.initrd usb.initrd
+cp /rootfs/etc/fstab usb.fstab
+mv /rootfs/etc/modprobe.d/n1-usb.conf usb.conf
+sed -e "s/$ROOTID/$rootid/" -e "s/$BOOTID/${serial:0:4}-${serial:4}/" usb.fstab >/rootfs/etc/fstab
+echo "$rootid" >/rootfs/etc/n1-root-uuid
+cp /u-boot.ext internal/u-boot.emmc
+cp "/rootfs/boot/vmlinuz-$KVER" internal/Image
+cp "/rootfs/usr/lib/linux-image-$KVER/amlogic/meson-gxl-s905d-phicomm-n1.dtb" internal/n1.dtb
+ram="/rootfs/boot/initrd.img-$KVER"
+lsinitramfs "$ram" >modules
+for m in meson-gx-mmc sdhci-pci ext4; do grep -F "/$m.ko" modules; done
+grep -Fx 'CONFIG_MMC_BLOCK=y' "/rootfs/boot/config-$KVER"
+mkimage -A arm64 -O linux -T ramdisk -C none -n N1OS-eMMC -d "$ram" internal/uInitrd
+sed 's/USB secondary/eMMC secondary/g;s/fatload usb 0 /fatload mmc 1 /;s/u-boot.ext/u-boot.emmc/g' /image/s905_autoscript.cmd >emmc.cmd
+sed -e 's/N1OS USB/N1OS eMMC/g' -e "s/@ROOT@/$rootid/g" -e 's/n1os.source=usb modprobe.blacklist=meson_gx_mmc/n1os.source=emmc/' \
+    -e 's/usb 0:1/mmc ${devnum}:1/g' /image/boot.cmd >internal.cmd
+grep -F 'fatload mmc 1 0x1000000 u-boot.emmc' emmc.cmd
+[[ $(grep -Fc 'fatload mmc ${devnum}:1' internal.cmd) == 3 ]]
+grep -Fq "root=UUID=$rootid " internal.cmd
+grep -Fq 'n1os.source=emmc' internal.cmd
+if grep -E 'blacklist|saveenv|erase|mmc write|fatwrite|ext4write' internal.cmd emmc.cmd; then exit 1; fi
+mkimage -A arm -O linux -T script -C none -n N1OS-eMMC-S1 -d emmc.cmd internal/emmc_autoscript
+mkimage -A arm -O linux -T script -C none -n N1OS-eMMC-S2 -d internal.cmd internal/boot.scr
+truncate -s 511M emmc.fat
+mkfs.fat -F32 -S512 -s8 -g 16/16 -h 139264 -i "$serial" -n N1BOOT_INT emmc.fat
+mcopy -i emmc.fat internal/* ::
+fsck.fat -n emmc.fat
+mkdir readback
+mcopy -i emmc.fat '::*' readback/
+diff -qr internal readback
+truncate -s 6656M emmc.root
+mkfs.ext4 -q -m 1 -U "$rootid" -L N1ROOT_INT -d /rootfs emmc.root
+e2fsck -fn emmc.root
+debugfs -R 'cat /etc/fstab' emmc.root 2>/dev/null | cmp - /rootfs/etc/fstab
+[[ $(blkid -s UUID -o value emmc.root) == "$rootid" ]]
+sed -i 's/Debian 13 eMMC/Debian 13 USB/' /rootfs/etc/issue
+mv usb.initrd "$ram"
+mv usb.conf /rootfs/etc/modprobe.d/n1-usb.conf
+mv usb.fstab /rootfs/etc/fstab
+echo "$ROOTID" >/rootfs/etc/n1-root-uuid
+install -d /rootfs/etc/udev/rules.d
+echo 'ACTION=="add", SUBSYSTEM=="block", KERNEL=="mmcblk*", ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0", RUN+="/usr/sbin/blockdev --setro /dev/%k"' >/rootfs/etc/udev/rules.d/00-n1-mmc.rules
+dest=/rootfs/usr/local/lib/n1-install
+install -d -m 700 "$dest"
+install -m 644 /image/install-lib "$dest/lib"
+install -m 755 /image/n1-install-emmc /rootfs/usr/local/sbin/n1-install-emmc
+for f in emmc.root emmc.fat; do
+    gzip -1nc "$f" >"$dest/$f.gz"
+    sha256sum "$f" >>"$dest/raw.sha256"
+done
+(cd "$dest" && sha256sum emmc.root.gz emmc.fat.gz >SHA256SUMS)
+bash /image/rehearse

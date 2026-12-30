@@ -15,3 +15,7 @@
 !/image/boot.cmd
 !/image/s905_autoscript.cmd
 !/image/n1-status
+!/image/emmc
+!/image/n1-install-emmc
+!/image/install-lib
+!/image/rehearse

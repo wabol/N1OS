@@ -50,7 +50,7 @@ s=extract('boot.scr',2,6,0)
 cmd=Path('../boot.cmd').read_bytes()
 assert s[:8]==struct.pack('>II',len(cmd),0) and s[8:]==cmd
 assert b'root=UUID='+os.environ['ROOTID'].encode() in cmd
-assert b'module_blacklist=meson_gx_mmc' in cmd
+assert b'modprobe.blacklist=meson_gx_mmc' in cmd
 assert not re.search(rb'\b(saveenv|mmc|erase|store|write|reset|bootm|fatwrite)\b',cmd)
 assert cmd.count(b'fatload usb')==3 and b'booti ' in cmd
 assert max(map(len,cmd.splitlines()))<512
