@@ -19,3 +19,5 @@
 !/image/n1-install-emmc
 !/image/install-lib
 !/image/rehearse
+!/image/layout.pl
+!/image/test-layout

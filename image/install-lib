@@ -1,4 +1,22 @@
-# Functions shared by the installer and regular-file tests. Never write a whole disk.
+# The MBR plan is offline until the operator confirms the detected device.
+# Scope of the table change is bytes 446..509. Write a single complete sector.
+plan_table() {
+    local dest=$1
+    shift
+    perl "$payload/layout.pl" "$dev" "$@" >"$dest" || return 1
+    [[ $(stat -c %s "$dest") == 512 ]] &&
+        cmp -n 446 "$dev" "$dest" && cmp -i 510 -n 2 "$dev" "$dest"
+}
+apply_table() {
+    [[ $armed == yes && $action == REPARTITION ]] || return 1
+    [[ $(stat -c %s "$work/new") == 512 ]] || return 1
+    cmp -n 512 "$dev" "$work/old" && cmp -n 446 "$dev" "$work/new" &&
+        cmp -i 510 -n 2 "$dev" "$work/new" || return 1
+    unlock_table || return 1
+    dd if="$work/new" of="$dev" bs=512 count=1 iflag=fullblock oflag=nofollow conv=fsync,notrunc status=none || return 1
+    lock_table || return 1
+    dd if="$dev" bs=512 count=1 iflag=direct status=none | cmp - "$work/new"
+}
 geometry() {
     [[ $* == '512 15269888 139264 1046528 1638400 13631488' ]]
 }

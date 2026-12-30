@@ -4,6 +4,8 @@ set -euo pipefail
 payload=/rootfs/usr/local/lib/n1-install
 source "$payload/lib"
 bash -n /rootfs/usr/local/sbin/n1-install-emmc
+chroot /rootfs /usr/bin/perl -c /usr/local/lib/n1-install/layout.pl
+bash /image/test-layout
 geometry 512 15269888 139264 1046528 1638400 13631488
 if geometry 512 15269888 139264 1046528 1638399 13631488; then exit 1; fi
 mkdir test

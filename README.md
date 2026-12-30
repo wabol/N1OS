@@ -21,12 +21,14 @@ Run `n1-status`. Check for `N1OS USB root verified` and the Ethernet IP. SSH is 
 
 ## Install to eMMC
 
-> **Back up your data to another device first. Installation erases the old system and all user data on both eMMC partitions.** Never flash the USB image directly to eMMC. To keep the existing system, shut down and remove the USB drive without running the installer.
+> **Back up your data to another device first. Treat all existing eMMC partitions and data as lost after installation.** Never flash the USB image directly to eMMC. To keep the existing system, shut down and remove the USB drive without running the installer.
 
-This version supports the 7456 MiB N1 with an existing MBR layout of 511 MiB FAT at 68 MiB and 6656 MiB ext4 at 800 MiB. It preserves the partition table, reserved areas and bootloader. Stock Android and other layouts are unsupported. Keep the USB for recovery.
+You do not need to partition the eMMC yourself. This installer supports 7456 MiB N1 eMMC with a recognized USB-first U-Boot environment and one to four primary MBR partitions (FAT, Linux or swap). It stops on stock Android, GPT, extended partitions, unknown boot configurations or a busy disk. Keep the USB drive for recovery.
 
-1. From N1OS on USB, run `sudo n1-install-emmc --check`. This checks the device and installation files without writing to eMMC. If the check fails, stop.
-2. Run `sudo n1-install-emmc`. Verify the displayed device and type the exact `INSTALL mmcblk…` phrase shown. Press Enter without typing to cancel. Keep power and USB connected until both partitions pass readback verification.
+1. Boot N1OS from USB and run `sudo n1-install-emmc --check`. This reads the current layout and checks the installation files without writing to eMMC. Stop if it fails.
+2. Run `sudo n1-install-emmc` and check the device name and proposed changes. Enter exactly the phrase shown, including the device name. Press Enter without typing to cancel. Keep power and USB connected until verification finishes.
+   - **INSTALL** keeps the existing partition table and replaces both filesystems.
+   - **REPARTITION** removes all old partition entries and creates a 511 MiB FAT32 partition starting at 68 MiB and a 6656 MiB ext4 partition starting at 800 MiB. The installer preserves the boot code, reserved areas and U-Boot environment, then verifies the new layout before writing the filesystems. A power failure during repartitioning may leave the device unbootable.
 3. After `PASS eMMC installation verified`, run `sudo poweroff`. Wait for shutdown, disconnect power, remove the USB drive and reconnect power.
 4. Log in locally again with `n1os` / `n1os` and change the password. This is a clean installation. USB passwords, SSH keys and settings are not copied. SSH starts disabled. Run `n1-status` and look for `N1OS eMMC root verified`.
 

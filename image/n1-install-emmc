@@ -45,74 +45,114 @@ p1=${dev}p1
 p2=${dev}p2
 cid=$(<"$base/device/cid")
 [[ $cid =~ ^[0-9a-fA-F]{32}$ ]] || fail 'Missing hardware identity'
-identity() {
-    local n h nodes=("/sys/class/block/$disk"*)
-    usb_root || return 1
-    [[ $(<"$base/device/type") == MMC && $(<"$base/removable") == 0 && $(<"$base/device/cid") == "$cid" &&
-       $(readlink -f "$base/device") == */d0074000.mmc/* && ${#nodes[@]} == 5 ]] || return 1
-    for n in "$dev" "$p1" "$p2" "${dev}boot0" "${dev}boot1"; do
-        [[ -b $n && ! -L $n ]] || return 1
-        local sys=/sys/class/block/${n##*/}
-        h=("$sys"/holders/*)
-        [[ ${#h[@]} == 0 && $(<"$sys/ro") == 1 && $(blockdev --getro "$n") == 1 ]] || return 1
-        if grep -Fq " $(<"$sys/dev") " /proc/self/mountinfo; then return 1; fi
-    done
-    geometry "$(blockdev --getss "$dev")" "$(<"$base/size")" \
-        "$(<"$base/${disk}p1/start")" "$(<"$base/${disk}p1/size")" \
-        "$(<"$base/${disk}p2/start")" "$(<"$base/${disk}p2/size")" || return 1
-    [[ $(blkid -p -s PTTYPE -o value "$dev") == dos ]]
-}
-legacy() {
-    [[ $(blkid -p -s TYPE -o value "$p1") == vfat && $(blkid -p -s TYPE -o value "$p2") == ext4 ]]
-}
-reserved() {
-    dd if="$dev" bs=1M count=68 status=none | sha256sum || return 1
-    dd if="$dev" bs=1M skip=579 count=221 status=none | sha256sum || return 1
-    sha256sum "${dev}boot0" "${dev}boot1"
-}
-validate() {
-    identity || return 1
-    [[ $(blockdev --getsize64 "$1") == "$2" && $(reserved) == "$before" ]]
-}
+work=$(mktemp -d /run/n1-install.XXXXXXXX)
 armed=no
 relock() {
     local n
     if [[ $armed == yes ]]; then
-        for n in "$p2" "$p1" "$dev"; do
+        for n in "$dev" "$dev"p[1-4]; do
             blockdev --setro "$n" || echo "LOCK FAILED $n" >&2
         done
     fi
+    rm -f "$work"/{old,new,verify}
+    rmdir "$work"
+}
+trap relock EXIT
+trap 'exit 1' HUP INT TERM
+
+# Check every partition, including any the new table will discard.
+identity() {
+    local n h sys nodes=("/sys/class/block/$disk"*) cards=(/sys/block/mmcblk[0-9]/device/type)
+    usb_root || return 1
+    [[ ${#cards[@]} == 1 && $(<"$base/device/type") == MMC && $(<"$base/removable") == 0 &&
+       $(<"$base/device/cid") == "$cid" && $(readlink -f "$base/device") == */d0074000.mmc/* &&
+       $(blockdev --getss "$dev") == 512 && $(<"$base/size") == 15269888 &&
+       -b $dev && -b ${dev}boot0 && -b ${dev}boot1 ]] || return 1
+    parts=()
+    for sys in "${nodes[@]}"; do
+        n=/dev/${sys##*/}
+        [[ -b $n && ! -L $n ]] || return 1
+        case $n in
+            "$dev"|"${dev}boot0"|"${dev}boot1") ;;
+            "$dev"p[1-4]) parts+=("${n: -1}:$(<"$sys/start"):$(<"$sys/size")") ;;
+            *) return 1 ;;
+        esac
+        h=("$sys"/holders/*)
+        [[ ${#h[@]} == 0 && $(<"$sys/ro") == 1 && $(blockdev --getro "$n") == 1 ]] || return 1
+        if grep -Fq " $(<"$sys/dev") " /proc/self/mountinfo; then return 1; fi
+    done
+    [[ ${#parts[@]} -ge 1 && $(blkid -p -s PTTYPE -o value "$dev") == dos ]]
+}
+standard() {
+    identity && [[ ${#parts[@]} == 2 && -b $p1 && -b $p2 ]] &&
+        geometry "$(blockdev --getss "$dev")" "$(<"$base/size")" \
+            "$(<"$base/${disk}p1/start")" "$(<"$base/${disk}p1/size")" \
+            "$(<"$base/${disk}p2/start")" "$(<"$base/${disk}p2/size")" &&
+        cmp -n 512 "$dev" "$work/new"
+}
+reserved() {
+    # Sector zero is checked separately against the exact old or planned bytes.
+    dd if="$dev" bs=1M skip=512 count=$((68*1024*1024-512)) iflag=skip_bytes,count_bytes status=none | sha256sum || return 1
+    dd if="$dev" bs=1M skip=579 count=221 status=none | sha256sum || return 1
+    sha256sum "${dev}boot0" "${dev}boot1"
+}
+unchanged() {
+    local now
+    now=$(reserved) && [[ $now == "$before" ]]
+}
+validate() {
+    standard && [[ $(blockdev --getsize64 "$1") == "$2" ]] && unchanged
+}
+unlock_table() {
+    blockdev --setrw "$dev" && [[ $(blockdev --getro "$dev") == 0 ]]
+}
+lock_table() {
+    blockdev --setro "$dev" && [[ $(blockdev --getro "$dev") == 1 ]]
 }
 unlock() {
     [[ $armed == yes && ( $1 == "$p1" || $1 == "$p2" ) ]] || return 1
     blockdev --setrw "$dev" && blockdev --setrw "$1" && [[ $(blockdev --getro "$1") == 0 ]]
 }
 lock() {
-    blockdev --setro "$1" && blockdev --setro "$dev" && identity
+    blockdev --setro "$1" && lock_table && standard
 }
-identity || fail 'Unsupported or busy eMMC. Requires the N1 7456 MiB MBR layout with read-only 511 MiB and 6656 MiB partitions. No changes made.'
-legacy || fail 'Expected FAT32 and ext4 partitions. No changes made.'
+identity || fail 'Unsupported or busy eMMC. Expected idle 7456 MiB N1 eMMC with primary MBR partitions. No changes made.'
+dd if="$dev" of="$work/old" bs=512 count=1 status=none
+plan_table "$work/new" "${parts[@]}" || fail 'Unsupported partition table or N1 boot environment. No changes made.'
 echo "Detected N1 eMMC: $dev ($(cat "$base/device/name"))"
 lsblk -o NAME,SIZE,RO,FSTYPE,LABEL,MOUNTPOINT "$dev"
-echo 'WARNING: Installing erases BOTH eMMC partitions, including all existing system and user data.'
-echo 'Back up your data first. Keep power and the USB drive connected during installation.'
-echo '警告：安装会清空 eMMC 两个分区上的原系统和所有用户数据。请先备份，安装时切勿断电或拔盘。'
+echo 'WARNING: Back up first. Installation destroys the old system and all user partitions.'
+echo '警告：请先备份。安装将清空原系统和所有用户分区。安装时切勿断电或拔盘。'
+if cmp -s "$work/old" "$work/new"; then
+    action=INSTALL
+    echo 'Keep existing MBR. Replace both filesystems. 保留分区表，覆盖两个分区。'
+else
+    action=REPARTITION
+    echo 'Replace ALL partition entries. 将重建分区表，原有分区全部丢失。'
+fi
+echo 'Target: p1 FAT32 511 MiB @ 68 MiB, p2 ext4 6656 MiB @ 800 MiB.'
 before=$(reserved)
 echo 'Checking payloads. This may take a few minutes.'
 preflight || fail 'Corrupt installation image'
 if [[ ${1:-} == --check ]]; then
-    echo 'PASS preflight. No data written to eMMC.'
+    echo "PASS preflight ($action). No data written to eMMC."
     exit 0
 fi
 [[ -t 0 && -t 1 ]] || fail 'Interactive terminal required'
-echo "Type INSTALL $disk to erase $p1 and $p2, or press Enter to cancel."
+echo "Type $action $disk to erase all old partitions, or press Enter to cancel."
 read -rt 300 answer || fail 'Expired or cancelled'
-[[ $answer == "INSTALL $disk" ]] || fail 'Cancelled'
-identity && legacy || fail 'Target changed'
-trap relock EXIT
-trap 'exit 1' HUP INT TERM
+[[ $answer == "$action $disk" ]] || fail 'Cancelled'
+identity && cmp -n 512 "$dev" "$work/old" && unchanged &&
+    plan_table "$work/verify" "${parts[@]}" && cmp "$work/new" "$work/verify" || fail 'Target changed'
 armed=yes
+if [[ $action == REPARTITION ]]; then
+    apply_table || fail 'MBR verification failed. Keep the USB for recovery.'
+    blockdev --rereadpt "$dev" && udevadm settle --timeout=30 ||
+        fail 'Cannot refresh partitions. Reboot from USB and check again.'
+fi
+standard && unchanged || fail 'Layout or reserved area check failed. Keep the USB for recovery.'
 deploy root "$p2" 6979321856 || fail 'Root deployment failed. Keep the USB for recovery.'
 deploy fat "$p1" 535822336 || fail 'Boot deployment failed. Keep the USB for recovery.'
-identity && legacy && [[ $(reserved) == "$before" ]] || fail 'Final verification failed'
+standard && unchanged && [[ $(blkid -p -s TYPE -o value "$p1") == vfat &&
+    $(blkid -p -s TYPE -o value "$p2") == ext4 ]] || fail 'Final verification failed'
 echo 'PASS eMMC installation verified. Run sudo poweroff, unplug power, remove USB, then reconnect power.'
