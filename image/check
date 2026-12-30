@@ -1,0 +1,86 @@
+#!/bin/bash
+set -euo pipefail
+trap 'echo "Verification failed at line $LINENO" >&2' ERR
+img=$1
+sfdisk --verify "$img"
+sfdisk --json "$img" > mbr.json
+python3 - "$img" <<'PY'
+from pathlib import Path
+import sys,json
+disk=Path(sys.argv[1])
+pt=json.load(open('mbr.json'))['partitiontable']
+a,b=pt['partitions']
+assert pt['label']=='dos' and pt['sectorsize']==512
+assert (a['start'],a['size'],a['type'],a['bootable'])==(2048,524288,'c',True)
+assert b['start']==526336 and b['type']=='83' and (b['start']+b['size'])*512==disk.stat().st_size
+with disk.open('rb') as src:
+ for part,blob in [(a,'boot.fs'),(b,'root.fs')]:
+  assert Path(blob).stat().st_size==part['size']*512
+  src.seek(part['start']*512)
+  with open(blob,'rb') as f:
+   while chunk:=f.read(4<<20): assert chunk==src.read(len(chunk))
+PY
+fsck.fat -n boot.fs
+e2fsck -fn root.fs
+test "$(blkid -s UUID -o value root.fs)" = "$ROOTID"
+test "$(blkid -s UUID -o value boot.fs)" = "$BOOTID"
+debugfs -R 'cat /etc/fstab' root.fs 2>/dev/null | cmp - /rootfs/etc/fstab
+mkdir recovered
+mcopy -i "$img@@1048576" '::*' recovered/
+for f in fat/*; do cmp "$f" "recovered/${f##*/}"; done
+cd recovered
+test "$(fdtget n1.dtb / model)" = 'Phicomm N1'
+fdtget n1.dtb / compatible | grep -F 'phicomm,n1 amlogic,s905d amlogic,meson-gxl'
+python3 - <<'PY'
+import os,struct,zlib,re
+from pathlib import Path
+def extract(name,arch,kind,compression):
+    b=Path(name).read_bytes()
+    magic,crc,_,size,_,_,data_crc,system,cpu,typ,comp=struct.unpack('>7I4B',b[:32])
+    assert magic==0x27051956 and (system,cpu,typ,comp)==(5,arch,kind,compression)
+    assert crc==zlib.crc32(b[:4]+bytes(4)+b[8:64])
+    assert size==len(b)-64 and data_crc==zlib.crc32(b[64:])
+    return b[64:]
+first=extract('s905_autoscript',2,6,0)
+raw=Path('/image/s905_autoscript.cmd').read_bytes()
+assert first==struct.pack('>II',len(raw),0)+raw
+assert b'u-boot.ext' in raw and b'go 0x1000000' in raw
+assert not re.search(rb'\b(saveenv|mmc|erase|store|write|reset|fatwrite)\b',raw)
+s=extract('boot.scr',2,6,0)
+cmd=Path('../boot.cmd').read_bytes()
+assert s[:8]==struct.pack('>II',len(cmd),0) and s[8:]==cmd
+assert b'root=UUID='+os.environ['ROOTID'].encode() in cmd
+assert b'module_blacklist=meson_gx_mmc' in cmd
+assert not re.search(rb'\b(saveenv|mmc|erase|store|write|reset|bootm|fatwrite)\b',cmd)
+assert cmd.count(b'fatload usb')==3 and b'booti ' in cmd
+assert max(map(len,cmd.splitlines()))<512
+kernel=Path('Image').read_bytes()
+assert kernel[56:60]==b'ARMd' and max(len(kernel),int.from_bytes(kernel[16:24],'little'))<0x4000000
+assert Path('n1.dtb').stat().st_size < 0x20000
+data=extract('uInitrd',22,3,0)
+assert data.startswith((b'070701',b'\x1f\x8b')) and data==Path('/rootfs/boot/initrd.img-'+os.environ['KVER']).read_bytes()
+Path('initrd').write_bytes(data)
+PY
+lsinitramfs initrd > list
+grep -E '/sbin/fsck$' list
+grep -E '/sbin/fsck.ext4$' list
+for m in dwc2 dwc3 dwc3-meson-g12a xhci-hcd xhci-plat-hcd xhci-pci usb-storage uas sd_mod ext4 dwmac-meson8b realtek; do
+    grep -F "/$KVER/" list | grep -F "/$m.ko" || { echo "Missing $m"; exit 1; }
+done
+grep -Fx CONFIG_MMC_MESON_GX=m "/rootfs/boot/config-$KVER"
+grep -Fx CONFIG_PHY_MESON_GXL_USB2=y "/rootfs/boot/config-$KVER"
+echo 'PASS partitions, filesystems, U-Boot CRCs, kernel, N1 DTB, drivers and UUID'
+echo '5094d8144688c5fc20424497afb11b04187c9efdf8adf95cd2a9fbbd951b8cfc  u-boot.ext' | sha256sum -c -
+# No operator files, per-device host keys, or other login accounts.
+test -z "$(find /rootfs \( -name '.ssh' -o -name 'authorized_keys*' -o -name 'ssh_host_*' -o -name 'operator.pub' \) -print -quit)"
+test ! -s /rootfs/etc/machine-id
+test "$(ls -A /rootfs/home)" = n1os
+test "$(chroot /rootfs id -u n1os)" = 1000
+chroot /rootfs id -nG n1os | grep -w sudo
+chroot /rootfs passwd -S n1os | grep -E '^n1os P 1970-01-01 '
+chroot /rootfs passwd -S root | grep -E '^root L '
+test "$(systemctl --root=/rootfs is-enabled ssh.service || :)" = disabled
+test "$(systemctl --root=/rootfs is-enabled ssh.socket || :)" = masked
+grep -Fx 'PermitRootLogin no' /rootfs/etc/ssh/sshd_config.d/00-n1.conf
+test -z "$(find /rootfs/etc/sudoers.d -type f ! -name README -print -quit)"
+echo 'PASS public login policy and clean root'

@@ -1,0 +1,17 @@
+*
+!/.gitignore
+!/.dockerignore
+!/README.md
+!/README.zh-CN.md
+!/Dockerfile
+!/build.sh
+!/.github/
+!/.github/workflows/
+!/.github/workflows/image.yml
+!/image/
+!/image/build
+!/image/check
+!/image/console.py
+!/image/boot.cmd
+!/image/s905_autoscript.cmd
+!/image/n1-status

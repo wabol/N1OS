@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!image/
+image/*
+!image/build
+!image/check
+!image/console.py
+!image/boot.cmd
+!image/s905_autoscript.cmd
+!image/n1-status

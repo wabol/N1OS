@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+echo "N1OS $(cat /etc/n1os-release) | Debian $(cat /etc/debian_version) | $(uname -r)"
+findmnt -nro SOURCE,FSTYPE,OPTIONS /
+ip -br -4 addr
+lsblk -o NAME,SIZE,LABEL,MOUNTPOINT
+echo "SSH: $(systemctl is-active ssh.service || true)"
+if [ -r /etc/ssh/ssh_host_ed25519_key.pub ]; then ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; fi
+test "$(findmnt -nro LABEL /)" = N1ROOT
+grep -Fqw n1os.source=usb /proc/cmdline
+test ! -d /sys/module/meson_gx_mmc
+echo 'N1OS USB root verified'

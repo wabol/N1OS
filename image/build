@@ -1,0 +1,84 @@
+#!/bin/bash
+# Assemble only regular files inside a fresh, offline builder container.
+set -euo pipefail
+umask 022
+export LC_ALL=C
+version=$1
+[[ $version =~ ^(dev|v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?|[0-9a-f]{7,40})$ ]]
+test ! -e /dev/mmcblk0
+test -z "$(ls -A /out)"
+cd "$(mktemp -d)"
+work=$PWD
+trap 'echo "Image build failed at line $LINENO" >&2' ERR
+export ROOTID=$(cat /proc/sys/kernel/random/uuid)
+serial=$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-8 | tr a-f A-F)
+export BOOTID="${serial:0:4}-${serial:4}"
+kernels=(/rootfs/boot/vmlinuz-*)
+test "${#kernels[@]}" = 1
+export KVER=${kernels[0]##*/vmlinuz-}
+img=n1os-$version-debian13-arm64-phicomm-n1-usb.img
+echo "Building $img with Debian $KVER"
+cd /rootfs
+rm -f .dockerenv var/lib/systemd/random-seed
+# Some Debian base images ship an empty directory. Fail if it contains anything.
+if [[ -d root/.ssh ]]; then rmdir root/.ssh; fi
+echo n1os >etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 n1os\n::1 localhost ip6-localhost ip6-loopback\n' >etc/hosts
+ln -sfn ../run/systemd/resolve/stub-resolv.conf etc/resolv.conf
+ln -sfn /etc/machine-id var/lib/dbus/machine-id
+mkdir -p boot/firmware etc/systemd/network etc/ssh/sshd_config.d etc/modprobe.d etc/systemd/system-generators
+printf 'UUID=%s / ext4 defaults,noatime,errors=remount-ro 0 1\nUUID=%s /boot/firmware vfat ro,noauto,nosuid,nodev,noexec,umask=0077 0 0\n' "$ROOTID" "$BOOTID" >etc/fstab
+echo 'blacklist meson_gx_mmc' >etc/modprobe.d/n1-usb.conf
+printf '[Match]\nName=eth* en*\n[Network]\nDHCP=ipv4\nLinkLocalAddressing=ipv6\n' >etc/systemd/network/20-wired.network
+printf 'PermitRootLogin no\nAllowUsers n1os\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n' >etc/ssh/sshd_config.d/00-n1.conf
+ln -s /dev/null etc/systemd/system-generators/systemd-ssh-generator
+systemctl --root=/rootfs disable ssh.service
+systemctl --root=/rootfs mask ssh.socket
+systemctl --root=/rootfs enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service
+# Do not expose any SSH listener until the console owner changes the password and opts in.
+mkdir -p etc/systemd/system/ssh.service.d
+cat >etc/systemd/system/ssh.service.d/10-n1.conf <<'UNIT'
+[Service]
+ExecCondition=:/usr/bin/awk -F: '$1=="n1os" && $3>0 {ok=1} END {exit !ok}' /etc/shadow
+ExecStartPre=
+ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
+UNIT
+mkdir -p etc/systemd/system/sshd-keygen.service.d
+printf '[Unit]\nConditionFirstBoot=\nConditionPathExists=!/etc/ssh/ssh_host_ed25519_key\n' >etc/systemd/system/sshd-keygen.service.d/10-n1.conf
+install -m 755 /image/n1-status usr/local/bin/n1-status
+echo "$version" >etc/n1os-release
+printf '\nN1OS | Phicomm N1 | Debian 13 USB\nFirst local login: n1os / n1os. Change the password immediately.\nSSH is off by default. Run n1-status after login.\n\n' >etc/issue
+chroot /rootfs /usr/sbin/visudo -c
+chroot /rootfs dpkg-query -W -f='${binary:Package}\t${Version}\n' >"$work/packages.tsv"
+cd "$work"
+mkdir fat
+cp /u-boot.ext fat/u-boot.ext
+cp "${kernels[0]}" fat/Image
+cp "/rootfs/usr/lib/linux-image-$KVER/amlogic/meson-gxl-s905d-phicomm-n1.dtb" fat/n1.dtb
+mkimage -A arm64 -O linux -T ramdisk -C none -n uInitrd -d "/rootfs/boot/initrd.img-$KVER" fat/uInitrd
+sed "s/@ROOT@/$ROOTID/g" /image/boot.cmd >boot.cmd
+mkimage -A arm -O linux -T script -C none -n N1OS-USB -d boot.cmd fat/boot.scr
+mkimage -A arm -O linux -T script -C none -n N1OS-S1 -d /image/s905_autoscript.cmd fat/s905_autoscript
+truncate -s 256M boot.fs
+mkfs.fat -F32 -h 2048 -i "$serial" -n N1BOOT boot.fs
+mcopy -i boot.fs fat/* ::
+truncate -s 2815M root.fs
+mkfs.ext4 -q -m 1 -U "$ROOTID" -L N1ROOT -d /rootfs root.fs
+truncate -s 3072M "$img"
+sfdisk "$img" <<'MBR'
+label: dos
+unit: sectors
+start=2048, size=524288, type=c, bootable
+start=526336, type=83
+MBR
+dd if=boot.fs of="$img" bs=1M seek=1 conv=notrunc,sparse status=none
+dd if=root.fs of="$img" bs=1M seek=257 conv=notrunc,sparse status=none
+bash /image/check "$img"
+python3 /image/console.py "$img"
+xz -T2 -2 -k "$img"
+xz -dc "$img.xz" | cmp - "$img"
+sha256sum "$img.xz" packages.tsv >SHA256SUMS
+cp "$img.xz" packages.tsv SHA256SUMS /out/
+(cd /out && sha256sum -c SHA256SUMS)
+echo 'PASS public image'

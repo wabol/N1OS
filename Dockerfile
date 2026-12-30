@@ -1,0 +1,26 @@
+FROM debian:trixie-slim AS root
+ARG REFRESH
+ENV DEBIAN_FRONTEND=noninteractive
+RUN test "$(dpkg --print-architecture)" = arm64 && echo "$REFRESH" && \
+    mkdir -p /etc/initramfs-tools/conf.d && echo 'FSTYPE=ext4' > /etc/initramfs-tools/conf.d/rootfs && \
+    apt-get -o Acquire::Retries=4 update && apt-get -y full-upgrade && \
+    apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
+      linux-image-arm64 systemd-sysv systemd-resolved systemd-timesyncd dbus libpam-systemd \
+      initramfs-tools busybox kmod udev iproute2 iputils-ping ethtool procps usbutils \
+      openssh-server sudo ca-certificates dosfstools e2fsprogs less nano wireless-regdb && \
+    rm -f /etc/ssh/ssh_host_* /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/docker-* && \
+    rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/apt/archives/*.deb && \
+    useradd -m -G sudo -s /bin/bash n1os && echo 'n1os:n1os' | chpasswd && \
+    chage -d 0 n1os && passwd -l root && truncate -s 0 /etc/machine-id
+
+FROM debian:trixie-slim
+RUN apt-get -o Acquire::Retries=4 update && apt-get install -y --no-install-recommends \
+    ca-certificates curl dosfstools fdisk mtools e2fsprogs u-boot-tools python3 xz-utils qemu-system-arm \
+    device-tree-compiler initramfs-tools-core systemd && \
+    rm -rf /var/lib/apt/lists/*
+RUN curl -fLsS --retry 3 --max-time 90 -o /u-boot.ext \
+    https://raw.githubusercontent.com/ophub/u-boot/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload/u-boot-n1.bin && \
+    echo '5094d8144688c5fc20424497afb11b04187c9efdf8adf95cd2a9fbbd951b8cfc  /u-boot.ext' | sha256sum -c -
+COPY --from=root / /rootfs/
+COPY image/ /image/
+ENTRYPOINT ["/bin/bash", "/image/build"]
