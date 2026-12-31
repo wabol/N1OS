@@ -20,4 +20,6 @@
 !/image/install-lib
 !/image/rehearse
 !/image/layout.pl
+!/image/confirm.pl
 !/image/test-layout
+!/image/test-confirm.py

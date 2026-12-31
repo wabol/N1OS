@@ -30,6 +30,7 @@ assert plain.returncode == 0 and plain.stdout == b'abcdef' and not plain.stderr
 assert run('{ printf abc; exit 13; } | meter 9 | wc -c').returncode == 13
 print('PASS live terminal progress, quiet logs, untruncated streams and pipeline errors')
 PY
+python3 /image/test-confirm.py
 bash /image/test-layout
 geometry 512 15269888 139264 1046528 1638400 13631488
 if geometry 512 15269888 139264 1046528 1638399 13631488; then exit 1; fi

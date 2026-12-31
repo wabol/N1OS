@@ -35,7 +35,8 @@ You do not need to partition the eMMC yourself. This installer supports 7456 MiB
 
 1. Boot N1OS from USB and run `sudo n1-install-emmc --check`. This reads the current layout and checks the installation files without writing to eMMC. Stop if it fails.
    - After checking the compressed files, the installer verifies the unpacked size and SHA-256 of each partition image. This can take several minutes. Interactive terminals show progress, elapsed time and speed for each step. A bar reaching 100% means only that the current transfer has finished.
-2. Run `sudo n1-install-emmc` and check the device name and proposed changes. Enter exactly the phrase shown, including the device name. Press Enter without typing to cancel. Keep power and USB connected until verification finishes.
+2. Run `sudo n1-install-emmc` and check the device name and proposed changes. Type the exact phrase displayed on its own line. When **OK** appears, press **Enter** to install. Press **Esc** to cancel before confirming. Keep power and USB connected until verification finishes.
+   - You have 5 minutes to confirm. Use Backspace to edit or **Ctrl+U** to clear the line. Empty or incorrect entries let you retry without repeating preflight. Retries do not reset the timer. If it expires, run the installation command again.
    - **INSTALL** keeps the existing partition table and replaces both filesystems.
    - **REPARTITION** removes all old partition entries and creates a 511 MiB FAT32 partition starting at 68 MiB and a 6656 MiB ext4 partition starting at 800 MiB. The installer preserves the boot code, reserved areas and U-Boot environment, then verifies the new layout before writing the filesystems. A power failure during repartitioning may leave the device unbootable.
 3. After `PASS eMMC installation verified`, run `sudo poweroff`. Wait for shutdown, disconnect power, remove the USB drive and reconnect power.

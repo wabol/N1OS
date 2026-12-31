@@ -51,7 +51,7 @@ install -d /rootfs/etc/udev/rules.d
 echo 'ACTION=="add", SUBSYSTEM=="block", KERNEL=="mmcblk*", ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0", RUN+="/usr/sbin/blockdev --setro /dev/%k"' >/rootfs/etc/udev/rules.d/00-n1-mmc.rules
 dest=/rootfs/usr/local/lib/n1-install
 install -d -m 700 "$dest"
-install -m 644 /image/layout.pl "$dest/layout.pl"
+install -m 644 /image/layout.pl /image/confirm.pl "$dest/"
 install -m 644 /image/install-lib "$dest/lib"
 install -m 755 /image/n1-install-emmc /rootfs/usr/local/sbin/n1-install-emmc
 for f in emmc.root emmc.fat; do

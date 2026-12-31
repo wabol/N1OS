@@ -142,10 +142,7 @@ if [[ ${1:-} == --check ]]; then
     exit 0
 fi
 [[ -t 0 && -t 1 ]] || fail 'Interactive terminal required'
-echo 'Preflight passed. Waiting for confirmation (5 min). / 预检通过，等待确认（5 分钟）。'
-echo "Type $action $disk to erase all old partitions, or press Enter to cancel."
-read -rt 300 answer || fail 'Expired or cancelled'
-[[ $answer == "$action $disk" ]] || fail 'Cancelled'
+perl "$payload/confirm.pl" "$action $disk" 300 || fail 'No eMMC writes. / 未写入 eMMC。'
 identity && cmp -n 512 "$dev" "$work/old" && unchanged &&
     plan_table "$work/verify" "${parts[@]}" && cmp "$work/new" "$work/verify" || fail 'Target changed'
 armed=yes
