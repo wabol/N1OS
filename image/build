@@ -30,16 +30,15 @@ mkdir -p boot/firmware etc/systemd/network etc/ssh/sshd_config.d etc/modprobe.d 
 printf 'UUID=%s / ext4 defaults,noatime,errors=remount-ro 0 1\nUUID=%s /boot/firmware vfat ro,noauto,nosuid,nodev,noexec,umask=0077 0 0\n' "$ROOTID" "$BOOTID" >etc/fstab
 echo 'blacklist meson_gx_mmc' >etc/modprobe.d/n1-usb.conf
 printf '[Match]\nName=eth* en*\n[Network]\nDHCP=ipv4\nLinkLocalAddressing=ipv6\n' >etc/systemd/network/20-wired.network
-printf 'PermitRootLogin no\nAllowUsers n1os\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n' >etc/ssh/sshd_config.d/00-n1.conf
+printf 'PermitRootLogin no\nAllowUsers n1os\nUsePAM yes\nPasswordAuthentication yes\nPermitEmptyPasswords no\nKbdInteractiveAuthentication no\nMaxAuthTries 3\n' >etc/ssh/sshd_config.d/00-n1.conf
 ln -s /dev/null etc/systemd/system-generators/systemd-ssh-generator
-systemctl --root=/rootfs disable ssh.service
+systemctl --root=/rootfs enable ssh.service
 systemctl --root=/rootfs mask ssh.socket
 systemctl --root=/rootfs enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service
-# Do not expose any SSH listener until the console owner changes the password and opts in.
+# Generate unique host keys before the first SSH connection on each installation.
 mkdir -p etc/systemd/system/ssh.service.d
 cat >etc/systemd/system/ssh.service.d/10-n1.conf <<'UNIT'
 [Service]
-ExecCondition=:/usr/bin/awk -F: '$1=="n1os" && $3>0 {ok=1} END {exit !ok}' /etc/shadow
 ExecStartPre=
 ExecStartPre=/usr/bin/ssh-keygen -A
 ExecStartPre=/usr/sbin/sshd -t
@@ -48,7 +47,7 @@ mkdir -p etc/systemd/system/sshd-keygen.service.d
 printf '[Unit]\nConditionFirstBoot=\nConditionPathExists=!/etc/ssh/ssh_host_ed25519_key\n' >etc/systemd/system/sshd-keygen.service.d/10-n1.conf
 install -m 755 /image/n1-status usr/local/bin/n1-status
 echo "$version" >etc/n1os-release
-printf '\nN1OS | Phicomm N1 | Debian 13 USB\nFirst local login: n1os / n1os. Change the password immediately.\nSSH is off by default. Run n1-status after login.\n\n' >etc/issue
+printf '\nN1OS | Phicomm N1 | Debian 13 USB\nFirst login: n1os / n1os. Password change required.\nSSH enabled. Use an isolated network until setup is complete. Run n1-status after login.\n\n' >etc/issue
 chroot /rootfs /usr/sbin/visudo -c
 chroot /rootfs dpkg-query -W -f='${binary:Package}\t${Version}\n' >"$work/packages.tsv"
 cd "$work"

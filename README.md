@@ -4,20 +4,28 @@ English · [简体中文](README.zh-CN.md)
 
 N1OS is a community Debian 13 ARM64 command-line system for the **Phicomm N1 (Amlogic S905D)**. It boots from a USB drive and uses wired Ethernet with DHCP. Use the USB drive for a trial, recovery or installation to internal eMMC. Booting the drive alone never starts installation.
 
+> **Both USB and fresh eMMC installations start SSH with username and password `n1os`.** Each time, start on an isolated network only you can access. Anyone who can reach the box before you change the password could claim the account and get administrator privileges. Avoid shared networks and never expose port 22 to the internet.
+
 ## Download and boot
 
-You need an N1 with USB boot already enabled, a spare USB drive of at least 4 GB, Ethernet, an HDMI display and a USB keyboard. This image does not unlock a stock box.
+You need an N1 with USB boot already enabled, a spare USB drive of at least 4 GB, Ethernet and a computer with an SSH client. A display and keyboard are optional. This image does not unlock a stock box.
 
 1. Open [Releases](https://github.com/wabol/N1OS/releases) in this repository. Under the latest version, download the `.img.xz` file, `SHA256SUMS` and `packages.tsv` into one folder. Skip the source archives. Before the first release, sign in to GitHub, open a successful [main build](https://github.com/wabol/N1OS/actions/workflows/image.yml?query=branch%3Amain), download **n1os-usb** under Artifacts and unzip it. You can also build locally.
 2. In that folder run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Both files must pass.
 3. Open the `.img.xz` in [balenaEtcher](https://etcher.balena.io/). Check the USB drive's model and capacity before flashing. **Flashing erases the selected drive. Never select an internal disk or eMMC.** Wait for verification and eject the drive.
-4. With the N1 unplugged, connect the drive, keyboard, HDMI and Ethernet. Power on. If the old system starts, shut down, disconnect power and try the other USB port.
+4. With power disconnected, plug the USB drive and Ethernet into the N1. Power on. If the old system starts, shut down, disconnect power and try the other USB port.
 
-## First login
+## First login without a display
 
-At the local console, use **username `n1os` and password `n1os`**. Enter the current password again when prompted, then choose and confirm a new password. Use the new password for `sudo`. The root account is locked.
+1. Find the N1 in your router's DHCP client list (hostname `n1os`). Connect your computer to the same isolated network and replace `<IP>` with the address assigned to your box.
 
-Run `n1-status`. Check for `N1OS USB root verified` and the Ethernet IP. SSH is off by default. To enable it after changing your password, run `sudo systemctl enable --now ssh`, then `n1-status` to see the host fingerprint. Connect with `ssh n1os@<IP>` and compare the fingerprint before accepting.
+   ```sh
+   ssh -t -o PubkeyAuthentication=no n1os@<IP>
+   ```
+
+2. Confirm the device and check the host fingerprint. If a display is available, compare with `n1-status` on the console. Investigate any unexpected host key change before continuing.
+3. Enter `n1os` at the password prompt and again at `Current password:`. Choose and confirm a new password. Passwords are not echoed. If SSH disconnects after the change, reconnect with your new password.
+4. Run `n1-status` and look for `N1OS USB root verified`. Use the new password for `sudo`. You can also sign in and change the password locally with HDMI and a keyboard. Direct root login is disabled.
 
 ## Install to eMMC
 
@@ -30,7 +38,8 @@ You do not need to partition the eMMC yourself. This installer supports 7456 MiB
    - **INSTALL** keeps the existing partition table and replaces both filesystems.
    - **REPARTITION** removes all old partition entries and creates a 511 MiB FAT32 partition starting at 68 MiB and a 6656 MiB ext4 partition starting at 800 MiB. The installer preserves the boot code, reserved areas and U-Boot environment, then verifies the new layout before writing the filesystems. A power failure during repartitioning may leave the device unbootable.
 3. After `PASS eMMC installation verified`, run `sudo poweroff`. Wait for shutdown, disconnect power, remove the USB drive and reconnect power.
-4. Log in locally again with `n1os` / `n1os` and change the password. This is a clean installation. USB passwords, SSH keys and settings are not copied. SSH starts disabled. Run `n1-status` and look for `N1OS eMMC root verified`.
+4. Keep the network isolated and check DHCP again. The eMMC installation generates a different host key even if the IP is reused. After confirming the device, use a separate host alias such as `ssh -t -o HostKeyAlias=n1-box1-emmc -o PubkeyAuthentication=no n1os@<IP>`. Use a unique alias per box.
+5. USB passwords, keys and settings are not copied. Log in with `n1os` / `n1os`, change the password again, reconnect and run `n1-status`. Look for `N1OS eMMC root verified`.
 
 Debian kernel package upgrades do not yet refresh the FAT boot files automatically.
 
@@ -38,4 +47,4 @@ Debian kernel package upgrades do not yet refresh the FAT boot files automatical
 
 On an ARM64 machine with Docker, run `bash build.sh` from a fresh checkout. Find the compressed 3 GiB disk image and checksums in `dist/dev/`. The build uses Debian packages and a [pinned N1 U-Boot binary](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload). It requires no personal SSH key.
 
-GitHub Actions builds and tests pull requests, pushes to `main` or `master`, and manual runs. Download the **n1os-usb** artifact from a successful run. Pushing a version tag such as `v0.1.6` publishes the verified files to Releases. The build rehearses installation on disposable files. QEMU boots both roots and tests first login, sudo and SSH. Physical N1 boot still depends on the bootloader and USB port.
+GitHub Actions builds and tests pull requests, pushes to `main` or `master`, and manual runs. Download the **n1os-usb** artifact from a successful run. Pushing a version tag such as `v0.1.6` publishes the verified files to Releases. The build rehearses installation on disposable files. QEMU boots both roots and tests the first SSH password change, rejection of the old password, reconnection and sudo. Physical N1 boot still depends on the bootloader and USB port.

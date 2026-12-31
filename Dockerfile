@@ -20,7 +20,7 @@ RUN cp /boot/initrd.img-* /usb.initrd && \
 
 FROM debian:trixie-slim
 RUN apt-get -o Acquire::Retries=4 update && apt-get install -y --no-install-recommends \
-    ca-certificates curl dosfstools fdisk mtools e2fsprogs u-boot-tools python3 xz-utils qemu-system-arm \
+    ca-certificates curl dosfstools fdisk mtools e2fsprogs u-boot-tools python3 python3-pexpect openssh-client xz-utils qemu-system-arm \
     device-tree-compiler initramfs-tools-core systemd && \
     rm -rf /var/lib/apt/lists/*
 RUN curl -fLsS --retry 3 --max-time 90 -o /u-boot.ext \

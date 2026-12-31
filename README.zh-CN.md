@@ -4,20 +4,28 @@
 
 N1OS 是为 **斐讯 N1（晶晨 S905D）** 制作的 Debian 13 ARM64 社区命令行系统。系统从 U 盘启动，通过有线网络自动获取 IP。同一只 U 盘可用于试用、救援和安装到内置 eMMC。仅从 U 盘启动不会自动安装。
 
+> **USB 和新装的 eMMC 都默认开启 SSH，初始用户名和密码均为 `n1os`。** 每次首次启动都请使用只有你能访问的隔离网络。在你完成改密之前，任何能连接设备的人都可能先登录并取得管理员权限。请勿直接接入公网、共享网络或将 22 端口映射到公网。
+
 ## 下载与启动
 
-准备一台已启用 USB 启动的 N1、一个可清空的 4 GB 或更大 U 盘、网线、HDMI 显示器和 USB 键盘。镜像不提供原厂系统解锁功能。
+准备一台已启用 USB 启动的 N1、一个可清空的 4 GB 或更大 U 盘、网线和一台带 SSH 客户端的电脑。显示器和 USB 键盘可选。镜像不提供原厂系统解锁功能。
 
 1. 打开本仓库的 [Releases](https://github.com/wabol/N1OS/releases)，将最新版的 `.img.xz`、`SHA256SUMS` 和 `packages.tsv` 下载到同一个文件夹。无需下载源码压缩包。首个版本发布前，可登录 GitHub，打开[主分支构建记录](https://github.com/wabol/N1OS/actions/workflows/image.yml?query=branch%3Amain)，从成功运行的 Artifacts 区域下载 **n1os-usb** 并解压，也可自行构建。
 2. 在该文件夹打开终端。macOS 运行 `shasum -a 256 -c SHA256SUMS`，Linux 运行 `sha256sum -c SHA256SUMS`。两项均显示 OK 再继续。
 3. 用 [balenaEtcher](https://etcher.balena.io/) 打开 `.img.xz`，核对 U 盘型号和容量后写入。**写入会清空所选磁盘，切勿选择电脑内置盘或 eMMC。** 等待校验完成后弹出。
-4. N1 断电后接入 U 盘、键盘、HDMI 和网线，再通电。若进入原系统，请正常关机、断电，换另一个 USB 口重试。
+4. N1 断电后插入 U 盘，接好网线再通电。若进入原系统，请正常关机、断电，换另一个 USB 口重试。
 
-## 首次登录
+## 首次登录（无需显示器）
 
-在本机屏幕输入**用户名 `n1os`，初始密码 `n1os`**。提示输入当前密码时再输入一次 `n1os`，然后设置并确认新密码。以后使用 `sudo` 时输入新密码。root 账号已锁定。
+1. 在路由器的 DHCP 客户端列表中找到本机的 `n1os`，确认分配给 N1 的 IP。电脑接入同一隔离网络，打开终端，将下面的 `<IP>` 换成实际地址。
 
-运行 `n1-status`，确认显示 `N1OS USB root verified`，并查看网口 IP。SSH 默认关闭。需要远程登录时，改密后执行 `sudo systemctl enable --now ssh`，再运行 `n1-status` 查看主机指纹。从电脑执行 `ssh n1os@<实际IP>`，核对指纹后再连接。
+   ```sh
+   ssh -t -o PubkeyAuthentication=no n1os@<IP>
+   ```
+
+2. 确认连接的是自己的 N1。首次连接时检查主机指纹，有显示器时可在本机运行 `n1-status` 核对。遇到已有主机密钥冲突，请先确认设备身份。
+3. 密码输入 `n1os`，看到 `Current password:` 再输入一次 `n1os`，然后设置并确认新密码。输入密码时终端不会回显。改密后如果连接关闭，重新运行上面的命令并使用新密码。
+4. 运行 `n1-status`，确认显示 `N1OS USB root verified`。使用 `sudo` 时输入新密码。也可以用 HDMI 和键盘在本机登录并完成改密。禁止 root 直接登录。
 
 ## 安装到 eMMC
 
@@ -30,7 +38,8 @@ N1OS 是为 **斐讯 N1（晶晨 S905D）** 制作的 Debian 13 ARM64 社区命�
    - **INSTALL** 表示布局已匹配，保留分区表，覆盖两个分区的文件系统。
    - **REPARTITION** 表示布局不匹配，将删除全部旧分区条目，重建从 68 MiB 开始的 511 MiB FAT32 分区和从 800 MiB 开始的 6656 MiB ext4 分区。安装器保留引导代码、预留区和 U-Boot 环境，回读确认新布局后再写入系统。重分区时断电可能导致设备无法启动。
 3. 看到 `PASS eMMC installation verified` 后执行 `sudo poweroff`。关机完成后断电，拔掉 U 盘，再通电。
-4. 在本机用 `n1os` / `n1os` 登录并重新设置密码。内置系统全新安装，不继承 U 盘上的密码、SSH 密钥和配置，SSH 默认关闭。运行 `n1-status`，确认显示 `N1OS eMMC root verified`。
+4. 保持网络隔离，重新查看 DHCP 地址。eMMC 会生成独立主机密钥，即使 IP 相同，指纹也会变化。确认设备后可给内置系统使用单独的主机别名，例如 `ssh -t -o HostKeyAlias=n1-box1-emmc -o PubkeyAuthentication=no n1os@<IP>`。多台设备请使用不同别名。
+5. eMMC 不继承 U 盘上的密码、密钥或配置。用 `n1os` / `n1os` 登录并再次改密，重新连接后运行 `n1-status`，确认显示 `N1OS eMMC root verified`。
 
 目前通过 Debian 更新内核包后，新的内核不会自动同步到 FAT 启动分区。
 
@@ -38,4 +47,4 @@ N1OS 是为 **斐讯 N1（晶晨 S905D）** 制作的 Debian 13 ARM64 社区命�
 
 在装有 Docker 的 ARM64 电脑上，从干净的仓库目录执行 `bash build.sh`。产物位于 `dist/dev/`，镜像解压后为 3 GiB。构建使用 Debian 软件包和[固定版本的 N1 二级引导](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload)，无需个人 SSH 密钥。
 
-向 `main` 或 `master` 推送、提交拉取请求或手动运行 GitHub Actions 都会构建并测试镜像。成功后可下载 **n1os-usb** 构建产物。推送形如 `v0.1.6` 的版本标签时，校验通过的文件会自动发布到 Releases。构建流程在临时文件上演练安装，再用 QEMU 分别验证 USB 和 MMC 启动、首次改密、sudo 和 SSH。真机能否引导仍取决于设备的启动环境和 USB 接口。
+向 `main` 或 `master` 推送、提交拉取请求或手动运行 GitHub Actions 都会构建并测试镜像。成功后可下载 **n1os-usb** 构建产物。推送形如 `v0.1.6` 的版本标签时，校验通过的文件会自动发布到 Releases。构建流程在临时文件上演练安装，再用 QEMU 分别验证 USB 和 MMC 启动、SSH 首次改密、旧密码失效、新密码重连和 sudo。真机能否引导仍取决于设备的启动环境和 USB 接口。
