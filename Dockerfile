@@ -1,13 +1,18 @@
 FROM debian:trixie-slim AS root
 ARG REFRESH
 ENV DEBIAN_FRONTEND=noninteractive
+# Debian slim filters out message catalogs. Keep Simplified Chinese when available.
+RUN echo 'path-include /usr/share/locale/zh_CN/*' > /etc/dpkg/dpkg.cfg.d/zz-n1os-locales
 RUN test "$(dpkg --print-architecture)" = arm64 && echo "$REFRESH" && \
     mkdir -p /etc/initramfs-tools/conf.d && echo 'FSTYPE=ext4' > /etc/initramfs-tools/conf.d/rootfs && \
     apt-get -o Acquire::Retries=4 update && apt-get -y full-upgrade && \
     apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
       linux-image-arm64 systemd-sysv systemd-resolved systemd-timesyncd dbus libpam-systemd \
       initramfs-tools busybox kmod udev iproute2 iputils-ping ethtool procps usbutils \
-      openssh-server sudo ca-certificates pv dosfstools e2fsprogs less nano wireless-regdb && \
+      openssh-server sudo ca-certificates pv dosfstools e2fsprogs less nano wireless-regdb \
+      locales whiptail htop && \
+    printf '%s\n' 'en_US.UTF-8 UTF-8' 'zh_CN.UTF-8 UTF-8' > /etc/locale.gen && \
+    locale-gen && update-locale LANG=en_US.UTF-8 && \
     rm -f /etc/ssh/ssh_host_* /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/docker-* && \
     rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/apt/archives/*.deb && \
     useradd -m -G sudo -s /bin/bash n1os && echo 'n1os:n1os' | chpasswd && \

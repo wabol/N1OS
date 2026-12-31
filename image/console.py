@@ -75,6 +75,16 @@ try:
     send(new)
     receive('$ ')
     print('PASS', medium, 'forced SSH password change, old password rejected and new login', flush=True)
+    # No client locale is forwarded with -F /dev/null. Check the image defaults.
+    send('test "$LANG" = en_US.UTF-8 && test -z "$LC_ALL" && '
+         'test "$(locale charmap)" = UTF-8 && '
+         'test "$(LC_ALL=zh_CN.UTF-8 locale charmap)" = UTF-8 && '
+         'perl -e 1 && whiptail --version && htop --version && '
+         "printf 'PASS-%s\\n' locale; printf 'DONE-%s\\n' locale")
+    output = receive('DONE-locale')
+    assert 'PASS-locale' in output and 'perl: warning:' not in output, 'Locale or tool check failed on ' + medium
+    receive('$ ')
+    print('PASS', medium, 'English login, Chinese UTF-8, Perl, whiptail and htop', flush=True)
     send("n1-status && systemctl is-active --quiet ssh.service && "
          "test -s /etc/ssh/ssh_host_ed25519_key.pub && printf 'OK-%s\\n' status")
     output = receive('OK-status')

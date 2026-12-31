@@ -6,6 +6,8 @@ N1OS is a community Debian 13 ARM64 command-line system for the **Phicomm N1 (Am
 
 > **Both USB and fresh eMMC installations start SSH with username and password `n1os`.** Each time, start on an isolated network only you can access. Anyone who can reach the box before you change the password could claim the account and get administrator privileges. Avoid shared networks and never expose port 22 to the internet.
 
+Both USB and eMMC include `locales`, `whiptail` and `htop`. English (`en_US.UTF-8`) is the default. Simplified Chinese (`zh_CN.UTF-8`) is also generated. Run `htop` to monitor the system or `locale -a` to list available locales.
+
 ## Download and boot
 
 You need an N1 with USB boot already enabled, a spare USB drive of at least 4 GB, Ethernet and a computer with an SSH client. A display and keyboard are optional. This image does not unlock a stock box.
