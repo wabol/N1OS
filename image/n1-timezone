@@ -1,0 +1,77 @@
+#!/bin/bash
+# Interactive only. Request elevated privileges only for an actual zone change.
+set -eu
+export PATH=/usr/bin:/bin
+[[ -t 0 && -t 1 ]] || exit 1
+marker=$HOME/.n1-timezone-set
+# Serialize setup for concurrent logins without holding a lock in the parent shell.
+exec 9<"$HOME"
+flock -n 9 || { echo 'Time zone setup is already open in another session.'; exit 1; }
+if [[ $# == 1 && $1 == --first-login ]]; then
+    [[ ! -e $marker ]] || exit 0
+elif (( $# )); then
+    echo 'Usage: n1-timezone' >&2
+    exit 1
+fi
+
+other_zone() {
+    local zones query i
+    local -a matches
+    zones=$(timedatectl --no-pager list-timezones) || return 1
+    while true; do
+        printf 'City or zone / 输入城市或时区 (Tokyo, Europe/Paris, Enter = back): '
+        IFS= read -r query || return 1
+        [[ -n $query ]] || return 1
+        mapfile -t matches < <(grep -iF -- "$query" <<<"$zones")
+        case ${#matches[@]} in
+            0) echo 'No match / 未找到，请重试'; continue ;;
+            1) zone=${matches[0]}; return 0 ;;
+        esac
+        if (( ${#matches[@]} > 20 )); then
+            echo 'Too many matches. Type more letters / 请输入更完整的城市名'
+            continue
+        fi
+        for i in "${!matches[@]}"; do
+            printf '%2d  %s\n' "$((i+1))" "${matches[i]}"
+        done
+        printf 'Number / 选择编号 (Enter = search again): '
+        IFS= read -r i || return 1
+        if [[ $i =~ ^[1-9][0-9]?$ ]] && (( i <= ${#matches[@]} )); then
+            zone=${matches[i-1]}
+            return 0
+        fi
+    done
+}
+
+current=$(timedatectl show -p Timezone --value) || exit 1
+printf '\nN1OS | Time zone / 时区    Current / 当前: %s\n' "$current"
+cat <<'MENU'
+  1  UTC                         (default / 默认)
+  2  Beijing / 北京时间          Asia/Shanghai
+  3  US Pacific / 美国太平洋时间  America/Los_Angeles
+  4  Other / 其他时区
+  q  Skip / 暂不设置
+MENU
+while true; do
+    printf 'Time zone [1-4, q] (Enter = UTC): '
+    IFS= read -r choice || exit 1
+    case $choice in
+        ''|1) zone=Etc/UTC ;;
+        2) zone=Asia/Shanghai ;;
+        3) zone=America/Los_Angeles ;;
+        4) other_zone || continue ;;
+        q|Q) echo 'Skipped. Run n1-timezone later / 已跳过，下次登录会再询问。'; exit 0 ;;
+        *) echo 'Invalid choice / 请输入 1 到 4 或 q'; continue ;;
+    esac
+    break
+done
+if [[ $zone != "$current" ]]; then
+    printf 'Set time zone / 设置时区: %s\n' "$zone"
+    if ! sudo -p 'Time zone - password for %p: ' /usr/bin/timedatectl set-timezone "$zone"; then
+        echo 'Time zone not saved. Retry with n1-timezone / 未保存，可运行 n1-timezone 重试。' >&2
+        exit 1
+    fi
+fi
+[[ $(timedatectl show -p Timezone --value) == "$zone" ]] || exit 1
+touch "$marker"
+printf 'Time zone saved / 已保存: %s  %s\n\n' "$zone" "$(date '+%F %T %Z')"

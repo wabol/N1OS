@@ -77,7 +77,9 @@ test ! -s /rootfs/etc/machine-id
 test "$(ls -A /rootfs/home)" = n1os
 test "$(chroot /rootfs id -u n1os)" = 1000
 chroot /rootfs id -nG n1os | grep -w sudo
-chroot /rootfs passwd -S n1os | grep -E '^n1os P 1970-01-01 '
+chroot /rootfs passwd -S n1os | grep -E '^n1os P [2-9][0-9]{3}-'
+test "$(readlink /rootfs/etc/localtime)" = /usr/share/zoneinfo/Etc/UTC
+test ! -e /rootfs/home/n1os/.n1-timezone-set
 chroot /rootfs passwd -S root | grep -E '^root L '
 test "$(systemctl --root=/rootfs is-enabled ssh.service || :)" = enabled
 test "$(systemctl --root=/rootfs is-enabled ssh.socket || :)" = masked

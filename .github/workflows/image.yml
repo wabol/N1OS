@@ -65,5 +65,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
             --title "N1OS $GITHUB_REF_NAME · Phicomm N1 USB + eMMC" \
-            --notes "SSH is on (n1os / n1os). Use an isolated network until you change the password on both USB and eMMC. Follow README.md. Installing to eMMC erases all existing partitions. Back up first. / SSH 默认开启（n1os / n1os）。USB 和 eMMC 首次启动均须在隔离网络中改密。请阅读 README.zh-CN.md。写入 eMMC 会清空所有原有分区，请先备份。" \
+            --notes "SSH is on (n1os / n1os). Use an isolated network. USB keeps the default password until changed with passwd. eMMC requires a new password at first login. Follow README.md. Installing to eMMC erases all existing partitions. Back up first. / SSH 默认开启（n1os / n1os）。请使用隔离网络。U 盘默认密码持续有效，可用 passwd 修改。eMMC 首次登录强制改密。请阅读 README.zh-CN.md。写入 eMMC 会清空所有原有分区，请先备份。" \
             "n1os-$GITHUB_REF_NAME-debian13-arm64-phicomm-n1-usb.img.xz" SHA256SUMS packages.tsv

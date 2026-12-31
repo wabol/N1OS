@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 N1OS is a community Debian 13 ARM64 command-line system for the **Phicomm N1 (Amlogic S905D)**. It boots from a USB drive and uses wired Ethernet with DHCP. Use the USB drive for a trial, recovery or installation to internal eMMC. Booting the drive alone never starts installation.
 
-> **Both USB and fresh eMMC installations start SSH with username and password `n1os`.** Each time, start on an isolated network only you can access. Anyone who can reach the box before you change the password could claim the account and get administrator privileges. Avoid shared networks and never expose port 22 to the internet.
+> **Both USB and fresh eMMC installations start SSH with username and password `n1os`.** USB keeps the default password until you run `passwd`. eMMC requires a password change at first login. Use an isolated network while the default password works. Anyone who can reach the box could use it to obtain administrator privileges. Avoid shared networks and never expose port 22 to the internet.
 
 Both USB and eMMC include `locales`, `whiptail` and `htop`. English (`en_US.UTF-8`) is the default. Simplified Chinese (`zh_CN.UTF-8`) is also generated. Run `htop` to monitor the system or `locale -a` to list available locales.
 
@@ -26,8 +26,22 @@ You need an N1 with USB boot already enabled, a spare USB drive of at least 4 GB
    ```
 
 2. Confirm the device and check the host fingerprint. If a display is available, compare with `n1-status` on the console. Investigate any unexpected host key change before continuing.
-3. Enter `n1os` at the password prompt and again at `Current password:`. Choose and confirm a new password. Passwords are not echoed. If SSH disconnects after the change, reconnect with your new password.
-4. Run `n1-status` and look for `N1OS USB root verified`. Use the new password for `sudo`. You can also sign in and change the password locally with HDMI and a keyboard. Direct root login is disabled.
+3. Enter `n1os` to log in from USB. Choose a time zone or press Enter for UTC. You can change the USB password with `passwd`.
+4. Run `n1-status` and look for `N1OS USB root verified`. Use your current password for `sudo`. You can also log in locally with HDMI and a keyboard. Direct root login is disabled.
+
+## Time zone
+
+The first interactive login on each system offers the following choices. Press Enter after your selection.
+
+| Key | Time zone |
+| --- | --- |
+| Enter or 1 | UTC (default) |
+| 2 | Beijing (`Asia/Shanghai`) |
+| 3 | US Pacific (`America/Los_Angeles`, automatic daylight saving) |
+| 4 | Search by city or time zone, e.g. `Tokyo` or `Europe/Paris` |
+| q | Skip and ask again at the next login |
+
+If the zone changes, enter your current password when prompted by `sudo`. After saving, use `n1-timezone` to reopen the menu and `n1-status` to check the result. Remote commands and file transfers skip the menu.
 
 ## Install to eMMC
 
@@ -43,7 +57,7 @@ You do not need to partition the eMMC yourself. This installer supports 7456 MiB
    - **REPARTITION** removes all old partition entries and creates a 511 MiB FAT32 partition starting at 68 MiB and a 6656 MiB ext4 partition starting at 800 MiB. The installer preserves the boot code, reserved areas and U-Boot environment, then verifies the new layout before writing the filesystems. A power failure during repartitioning may leave the device unbootable.
 3. After `PASS eMMC installation verified`, run `sudo poweroff`. Wait for shutdown, disconnect power, remove the USB drive and reconnect power.
 4. Keep the network isolated and check DHCP again. The eMMC installation generates a different host key even if the IP is reused. After confirming the device, use a separate host alias such as `ssh -t -o HostKeyAlias=n1-box1-emmc -o PubkeyAuthentication=no n1os@<IP>`. Use a unique alias per box.
-5. USB passwords, keys and settings are not copied. Log in with `n1os` / `n1os`, change the password again, reconnect and run `n1-status`. Look for `N1OS eMMC root verified`.
+5. The eMMC system starts in UTC with its own password and host keys. Log in with `n1os` / `n1os`, enter `n1os` again at `Current password:`, then set and confirm a new password. Reconnect with the new password if SSH closes. Choose a time zone and run `n1-status`. Look for `N1OS eMMC root verified`.
 
 Debian kernel package upgrades do not yet refresh the FAT boot files automatically.
 
@@ -51,4 +65,4 @@ Debian kernel package upgrades do not yet refresh the FAT boot files automatical
 
 On an ARM64 machine with Docker, run `bash build.sh` from a fresh checkout. Find the compressed 3 GiB disk image and checksums in `dist/dev/`. The build uses Debian packages and a [pinned N1 U-Boot binary](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload). It requires no personal SSH key.
 
-GitHub Actions builds and tests pull requests, pushes to `main` or `master`, and manual runs. Download the **n1os-usb** artifact from a successful run. Pushing a version tag such as `v0.1.6` publishes the verified files to Releases. The build rehearses installation on disposable files. QEMU boots both roots and tests the first SSH password change, rejection of the old password, reconnection and sudo. Physical N1 boot still depends on the bootloader and USB port.
+GitHub Actions builds and tests pull requests, pushes to `main` or `master`, and manual runs. Download the **n1os-usb** artifact from a successful run. Pushing a version tag such as `v0.1.6` publishes the verified files to Releases. The build rehearses installation on disposable files. QEMU tests direct USB login, mandatory eMMC password change, rejection of the old eMMC password, time zone selection, reconnection and sudo. Physical N1 boot still depends on the bootloader and USB port.

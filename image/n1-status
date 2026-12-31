@@ -2,6 +2,7 @@
 set -eu
 echo "N1OS $(cat /etc/n1os-release) | Debian $(cat /etc/debian_version) | $(uname -r)"
 findmnt -nro SOURCE,FSTYPE,OPTIONS /
+printf 'Time zone: %s | %s\n' "$(timedatectl show -p Timezone --value)" "$(date '+%F %T %Z')"
 ip -br -4 addr
 lsblk -o NAME,SIZE,LABEL,MOUNTPOINT
 echo "SSH: $(systemctl is-active ssh.service || true)"

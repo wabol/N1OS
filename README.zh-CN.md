@@ -4,7 +4,7 @@
 
 N1OS 是为 **斐讯 N1（晶晨 S905D）** 制作的 Debian 13 ARM64 社区命令行系统。系统从 U 盘启动，通过有线网络自动获取 IP。同一只 U 盘可用于试用、救援和安装到内置 eMMC。仅从 U 盘启动不会自动安装。
 
-> **USB 和新装的 eMMC 都默认开启 SSH，初始用户名和密码均为 `n1os`。** 每次首次启动都请使用只有你能访问的隔离网络。在你完成改密之前，任何能连接设备的人都可能先登录并取得管理员权限。请勿直接接入公网、共享网络或将 22 端口映射到公网。
+> **USB 和新装的 eMMC 都默认开启 SSH，初始用户名和密码均为 `n1os`。** U 盘不会强制改密，默认密码会一直有效，直到你运行 `passwd` 修改它。eMMC 首次登录必须改密。使用默认密码时，请将设备接入只有你能访问的隔离网络，否则其他人也能登录并取得管理员权限。请勿直接接入公网、共享网络或将 22 端口映射到公网。
 
 U 盘和 eMMC 系统均预装 `locales`、`whiptail` 和 `htop`。系统默认使用英文（`en_US.UTF-8`），同时提供简体中文（`zh_CN.UTF-8`）。运行 `htop` 可查看系统资源，运行 `locale -a` 可查看已生成的语言环境。
 
@@ -26,8 +26,22 @@ U 盘和 eMMC 系统均预装 `locales`、`whiptail` 和 `htop`。系统默认�
    ```
 
 2. 确认连接的是自己的 N1。首次连接时检查主机指纹，有显示器时可在本机运行 `n1-status` 核对。遇到已有主机密钥冲突，请先确认设备身份。
-3. 密码输入 `n1os`，看到 `Current password:` 再输入一次 `n1os`，然后设置并确认新密码。输入密码时终端不会回显。改密后如果连接关闭，重新运行上面的命令并使用新密码。
-4. 运行 `n1-status`，确认显示 `N1OS USB root verified`。使用 `sudo` 时输入新密码。也可以用 HDMI 和键盘在本机登录并完成改密。禁止 root 直接登录。
+3. 从 U 盘启动后，输入密码 `n1os` 即可登录。选择时区或直接回车保留 UTC。需要修改 U 盘密码时运行 `passwd`。
+4. 运行 `n1-status`，确认显示 `N1OS USB root verified`。使用 `sudo` 时输入当前密码。也可以用 HDMI 和键盘在本机登录。禁止 root 直接登录。
+
+## 时区选择
+
+U 盘和 eMMC 各自在首次交互式登录时显示菜单。输入选项后按回车。
+
+| 按键 | 时区 |
+| --- | --- |
+| 直接回车或 1 | UTC（默认） |
+| 2 | 北京时间（`Asia/Shanghai`） |
+| 3 | 美国太平洋时间（`America/Los_Angeles`，自动切换夏令时） |
+| 4 | 按城市或时区名搜索，例如 `Tokyo` 或 `Europe/Paris` |
+| q | 暂时跳过，下次登录再询问 |
+
+更改时区时，按 `sudo` 提示输入当前登录密码。保存后不再自动弹出菜单。运行 `n1-timezone` 可重新选择，运行 `n1-status` 可查看时区和当前时间。远程命令和文件传输会跳过菜单。
 
 ## 安装到 eMMC
 
@@ -43,7 +57,7 @@ U 盘和 eMMC 系统均预装 `locales`、`whiptail` 和 `htop`。系统默认�
    - **REPARTITION** 表示布局不匹配，将删除全部旧分区条目，重建从 68 MiB 开始的 511 MiB FAT32 分区和从 800 MiB 开始的 6656 MiB ext4 分区。安装器保留引导代码、预留区和 U-Boot 环境，回读确认新布局后再写入系统。重分区时断电可能导致设备无法启动。
 3. 看到 `PASS eMMC installation verified` 后执行 `sudo poweroff`。关机完成后断电，拔掉 U 盘，再通电。
 4. 保持网络隔离，重新查看 DHCP 地址。eMMC 会生成独立主机密钥，即使 IP 相同，指纹也会变化。确认设备后可给内置系统使用单独的主机别名，例如 `ssh -t -o HostKeyAlias=n1-box1-emmc -o PubkeyAuthentication=no n1os@<IP>`。多台设备请使用不同别名。
-5. eMMC 不继承 U 盘上的密码、密钥或配置。用 `n1os` / `n1os` 登录并再次改密，重新连接后运行 `n1-status`，确认显示 `N1OS eMMC root verified`。
+5. eMMC 不继承 U 盘的密码、密钥或时区。用 `n1os` / `n1os` 登录，看到 `Current password:` 再输入一次 `n1os`，然后设置并确认新密码。若 SSH 断开，用新密码重新连接。选择时区后运行 `n1-status`，确认显示 `N1OS eMMC root verified`。
 
 目前通过 Debian 更新内核包后，新的内核不会自动同步到 FAT 启动分区。
 
@@ -51,4 +65,4 @@ U 盘和 eMMC 系统均预装 `locales`、`whiptail` 和 `htop`。系统默认�
 
 在装有 Docker 的 ARM64 电脑上，从干净的仓库目录执行 `bash build.sh`。产物位于 `dist/dev/`，镜像解压后为 3 GiB。构建使用 Debian 软件包和[固定版本的 N1 二级引导](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload)，无需个人 SSH 密钥。
 
-向 `main` 或 `master` 推送、提交拉取请求或手动运行 GitHub Actions 都会构建并测试镜像。成功后可下载 **n1os-usb** 构建产物。推送形如 `v0.1.6` 的版本标签时，校验通过的文件会自动发布到 Releases。构建流程在临时文件上演练安装，再用 QEMU 分别验证 USB 和 MMC 启动、SSH 首次改密、旧密码失效、新密码重连和 sudo。真机能否引导仍取决于设备的启动环境和 USB 接口。
+向 `main` 或 `master` 推送、提交拉取请求或手动运行 GitHub Actions 都会构建并测试镜像。成功后可下载 **n1os-usb** 构建产物。推送形如 `v0.1.6` 的版本标签时，校验通过的文件会自动发布到 Releases。构建流程在临时文件上演练安装，再用 QEMU 验证 USB 直接登录、eMMC 首次强制改密和旧密码失效、时区选择、重连及 sudo。真机能否引导仍取决于设备的启动环境和 USB 接口。

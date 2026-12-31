@@ -45,9 +45,13 @@ ExecStartPre=/usr/sbin/sshd -t
 UNIT
 mkdir -p etc/systemd/system/sshd-keygen.service.d
 printf '[Unit]\nConditionFirstBoot=\nConditionPathExists=!/etc/ssh/ssh_host_ed25519_key\n' >etc/systemd/system/sshd-keygen.service.d/10-n1.conf
-install -m 755 /image/n1-status usr/local/bin/n1-status
+ln -sfn /usr/share/zoneinfo/Etc/UTC etc/localtime
+install -m 755 /image/n1-status /image/n1-timezone usr/local/bin/
+install -m 644 /image/n1-login.sh etc/profile.d/n1-login.sh
+bash -n usr/local/bin/n1-timezone
+sh -n etc/profile.d/n1-login.sh
 echo "$version" >etc/n1os-release
-printf '\nN1OS | Phicomm N1 | Debian 13 USB\nFirst login: n1os / n1os. Password change required.\nSSH enabled. Use an isolated network until setup is complete. Run n1-status after login.\n\n' >etc/issue
+printf '\nN1OS | Phicomm N1 | Debian 13 USB\nLogin: n1os / n1os. Change the password with passwd.\nSSH enabled. Use an isolated network until setup is complete. Run n1-status after login.\n\n' >etc/issue
 chroot /rootfs /usr/sbin/visudo -c
 chroot /rootfs dpkg-query -W -f='${binary:Package}\t${Version}\n' >"$work/packages.tsv"
 cd "$work"

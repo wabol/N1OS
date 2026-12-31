@@ -6,7 +6,9 @@ rootid=$(cat /proc/sys/kernel/random/uuid)
 serial=$(tr -d '-' </proc/sys/kernel/random/uuid | cut -c1-8 | tr a-f A-F)
 [[ $rootid != "$ROOTID" && "${serial:0:4}-${serial:4}" != "$BOOTID" ]]
 mkdir internal
-sed -i 's/Debian 13 USB/Debian 13 eMMC/' /rootfs/etc/issue
+cp /rootfs/etc/issue usb.issue
+sed -i 's/Debian 13 USB/Debian 13 eMMC/;s/Change the password with passwd/Password change required/' /rootfs/etc/issue
+chroot /rootfs passwd -S n1os | grep -E '^n1os P 1970-01-01 '
 mv /rootfs/usb.initrd usb.initrd
 cp /rootfs/etc/fstab usb.fstab
 mv /rootfs/etc/modprobe.d/n1-usb.conf usb.conf
@@ -42,7 +44,9 @@ mkfs.ext4 -q -m 1 -U "$rootid" -L N1ROOT_INT -d /rootfs emmc.root
 e2fsck -fn emmc.root
 debugfs -R 'cat /etc/fstab' emmc.root 2>/dev/null | cmp - /rootfs/etc/fstab
 [[ $(blkid -s UUID -o value emmc.root) == "$rootid" ]]
-sed -i 's/Debian 13 eMMC/Debian 13 USB/' /rootfs/etc/issue
+# The eMMC image already contains the expired password. Only USB skips rotation.
+chroot /rootfs chage -d "$(date -u +%F)" n1os
+mv usb.issue /rootfs/etc/issue
 mv usb.initrd "$ram"
 mv usb.conf /rootfs/etc/modprobe.d/n1-usb.conf
 mv usb.fstab /rootfs/etc/fstab
