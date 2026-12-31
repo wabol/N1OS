@@ -1,0 +1,93 @@
+#!/bin/bash
+# N1OS maintenance menu and command-line shortcuts.
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+installer=/usr/local/sbin/n1-install-emmc
+medium=unknown
+case "$(findmnt -nro LABEL / 2>/dev/null)" in
+    N1ROOT)     grep -Fqw n1os.source=usb /proc/cmdline && medium=USB ;;
+    N1ROOT_INT) grep -Fqw n1os.source=emmc /proc/cmdline && medium=eMMC ;;
+esac
+usb_installer() { [[ $medium == USB && -x $installer ]]; }
+interactive() { [[ -t 0 && -t 1 ]]; }
+
+usage() {
+    printf '\nN1OS  |  %s  |  Maintenance / 系统维护\n\n' "$medium"
+    cat <<'MENU'
+  1  n1 status     System and boot device / 系统状态与启动介质
+  2  n1 network    Addresses, routes and DNS / 网络信息
+  3  n1 storage    Disks and space / 磁盘和剩余空间
+  4  n1 services   Failed services / 异常服务
+  5  n1 logs       Recent warnings and errors / 本次启动告警 (sudo)
+  6  n1 top        Live resource monitor / 资源监控 (q = exit)
+
+  7  n1 timezone   Set time zone / 设置时区
+  8  n1 passwd     Change my password / 修改本人密码
+MENU
+    if usb_installer; then
+        printf '\n  9  n1 emmc check     Preflight only / 仅预检，不写盘 (sudo)\n'
+        echo '     n1 emmc install   Erases eMMC / 清空内置盘，仅限命令行'
+    fi
+}
+
+run() {
+    case $1 in
+        status) /usr/local/bin/n1-status ;;
+        network) ip -br addr && ip route && resolvectl dns ;;
+        storage) lsblk -o NAME,SIZE,RO,FSTYPE,LABEL,MOUNTPOINT && df -hT / ;;
+        services) systemctl --failed --type=service --no-pager ;;
+        logs) sudo /usr/bin/journalctl --no-pager -b -p warning -n 40 ;;
+        top) if command -v htop >/dev/null; then htop; else top; fi ;;
+        timezone) /usr/local/bin/n1-timezone ;;
+        passwd)
+            if (( EUID == 0 )); then
+                echo 'Run n1 passwd as your own user / 请用普通用户运行，不要加 sudo。' >&2
+                return 1
+            fi
+            passwd ;;
+        emmc)
+            case ${2-} in check|install) ;; *) usage >&2; return 2 ;; esac
+            if ! usb_installer; then
+                echo 'Requires N1OS USB / 请从 N1OS U 盘启动。' >&2
+                return 1
+            fi
+            if [[ $2 == check ]]; then
+                sudo "$installer" --check
+            else
+                interactive || { echo 'Interactive terminal required / 需要交互终端。' >&2; return 1; }
+                echo 'WARNING: Installation erases eMMC / 安装会清空内置盘，请先备份。' >&2
+                sudo "$installer"
+            fi ;;
+        *) echo 'Unknown command. Run n1 help / 未知命令，请运行 n1 help。' >&2; return 2 ;;
+    esac
+}
+
+menu() {
+    local choice
+    local -a commands=(status network storage services logs top timezone passwd)
+    while true; do
+        usage
+        printf '\nSelect / 输入编号 (q = exit): '
+        IFS= read -r choice || return 0
+        case $choice in
+            [1-8]) run "${commands[choice-1]}" ;;
+            9) run emmc check ;;
+            q|Q|'') return 0 ;;
+            *) echo 'Invalid choice / 请选择菜单中的编号。'; continue ;;
+        esac
+        printf '\nEnter = menu / 回车返回 (q = exit): '
+        IFS= read -r choice || return 0
+        [[ $choice != [qQ] ]] || return 0
+    done
+}
+
+case $# in
+    0) if interactive; then menu; else usage; fi ;;
+    1) case $1 in
+           help|-h|--help) usage ;;
+           *) run "$1" ;;
+       esac ;;
+    2) [[ $1 == emmc ]] || { usage >&2; exit 2; }
+       run "$@" ;;
+    *) usage >&2; exit 2 ;;
+esac

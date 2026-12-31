@@ -115,7 +115,22 @@ try:
     assert 'PASS-locale' in output and 'perl: warning:' not in output, 'Locale or tool check failed on ' + medium
     receive('$ ')
     print('PASS', medium, 'English login, Chinese UTF-8, Perl, whiptail and htop', flush=True)
-    send("n1-status && systemctl is-active --quiet ssh.service && "
+    send('n1 help')
+    help_text = receive('$ ')
+    assert 'n1 status' in help_text and 'n1 timezone' in help_text
+    assert ('n1 emmc check' in help_text) == (not internal)
+    assert ('n1 emmc install' in help_text) == (not internal)
+    send('n1')
+    receive('Select /')
+    send('3')
+    assert 'N1ROOT' in receive('Enter = menu')
+    send('q')
+    receive('$ ')
+    send("n1 network && n1 services && printf 'OK-%s\\n' maintenance")
+    receive('OK-maintenance')
+    receive('$ ')
+    print('PASS', medium, 'maintenance menu, USB-only actions and diagnostics', flush=True)
+    send("n1 status && systemctl is-active --quiet ssh.service && "
          "test -s /etc/ssh/ssh_host_ed25519_key.pub && printf 'OK-%s\\n' status")
     output = receive('OK-status')
     if internal:
@@ -130,7 +145,7 @@ try:
     send(password)
     receive('\r\n0\r\n')
     receive('$ ')
-    send('n1-timezone')
+    send('n1 timezone')
     receive(menu)
     send('3')
     receive('Time zone saved')
@@ -151,7 +166,7 @@ try:
     assert all(line in settings for line in ('permitrootlogin no', 'usepam yes', 'passwordauthentication yes', 'allowusers n1os'))
     receive('$ ')
     if not internal:
-        send("sudo -n /usr/local/sbin/n1-install-emmc --check || printf 'REJECT-%s\\n' board")
+        send("n1 emmc check || printf 'REJECT-%s\\n' board")
         assert 'Expected a Phicomm N1' in receive('REJECT-board')
         print('PASS foreign board rejected', flush=True)
     print('PASS QEMU', medium, 'boot, SSH host fingerprint, sudo and root login policy', flush=True)

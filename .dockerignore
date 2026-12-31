@@ -7,6 +7,7 @@ image/*
 !image/console.py
 !image/boot.cmd
 !image/s905_autoscript.cmd
+!image/n1
 !image/n1-status
 !image/n1-timezone
 !image/n1-login.sh

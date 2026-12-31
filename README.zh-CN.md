@@ -29,6 +29,40 @@ U 盘和 eMMC 系统均预装 `locales`、`whiptail` 和 `htop`。系统默认�
 3. 从 U 盘启动后，输入密码 `n1os` 即可登录。选择时区或直接回车保留 UTC。需要修改 U 盘密码时运行 `passwd`。
 4. 运行 `n1-status`，确认显示 `N1OS USB root verified`。使用 `sudo` 时输入当前密码。也可以用 HDMI 和键盘在本机登录。禁止 root 直接登录。
 
+## 系统维护
+
+登录后输入 `n1` 打开中英文菜单，输入编号后回车，按 `q` 退出。运行 `n1 help` 查看当前系统可用的命令。无需给菜单加 `sudo`。
+
+| 命令 | 用途 |
+| --- | --- |
+| `n1 status` | 查看系统版本、启动介质、时区、网络和 SSH 指纹 |
+| `n1 network` | 查看 IP 地址、路由和 DNS |
+| `n1 storage` | 查看磁盘、分区和根文件系统剩余空间 |
+| `n1 services` | 查看运行失败的服务 |
+| `n1 logs` | 通过 sudo 查看本次启动最近 40 条警告及更严重的日志 |
+| `n1 top` | 打开 htop 监控资源，按 q 退出 |
+| `n1 timezone` | 重新选择时区 |
+| `n1 passwd` | 修改当前用户密码 |
+
+仅 U 盘系统提供 `n1 emmc check` 和 `n1 emmc install`。菜单的第 9 项仅预检。**安装会清空内置盘**，需在命令行单独输入安装命令，并按安装器提示确认。原来的 `n1-status`、`n1-timezone` 和 `sudo n1-install-emmc` 仍可用。
+
+### 给已有的 N1OS 添加菜单
+
+不需要重刷。先在电脑上的 N1OS 源码目录运行以下命令，把 `<IP>` 换成盒子的地址。
+
+```sh
+scp image/n1 image/n1-status image/n1-timezone n1os@<IP>:
+```
+
+然后在 N1 上以 `n1os` 登录，运行以下命令。它只更新当前启动系统的维护脚本，保留密码、时区及原有安装器。
+
+```sh
+sudo install -m 755 ~/n1 ~/n1-status ~/n1-timezone /usr/local/bin/
+n1 help
+```
+
+菜单按需运行，不会注册后台服务。
+
 ## 时区选择
 
 U 盘和 eMMC 各自在首次交互式登录时显示菜单。输入选项后按回车。

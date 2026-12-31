@@ -29,6 +29,40 @@ You need an N1 with USB boot already enabled, a spare USB drive of at least 4 GB
 3. Enter `n1os` to log in from USB. Choose a time zone or press Enter for UTC. You can change the USB password with `passwd`.
 4. Run `n1-status` and look for `N1OS USB root verified`. Use your current password for `sudo`. You can also log in locally with HDMI and a keyboard. Direct root login is disabled.
 
+## Maintenance
+
+Run `n1` as your regular user to open the bilingual menu. Enter a number or press `q` to quit. Run `n1 help` for the commands available on this boot medium.
+
+| Command | Purpose |
+| --- | --- |
+| `n1 status` | Show version, boot device, time zone, network and SSH fingerprint |
+| `n1 network` | Show addresses, routes and DNS |
+| `n1 storage` | List disks and partitions and show free space on the root filesystem |
+| `n1 services` | List failed services |
+| `n1 logs` | Use sudo to show the last 40 warnings or more severe messages from this boot |
+| `n1 top` | Monitor resources in htop, press q to quit |
+| `n1 timezone` | Choose a time zone |
+| `n1 passwd` | Change your password |
+
+USB also provides `n1 emmc check` and `n1 emmc install`. Menu item 9 runs preflight only. **Installation erases the internal drive** and requires the explicit install command and the installer's confirmation phrase. The original `n1-status`, `n1-timezone` and `sudo n1-install-emmc` commands remain available.
+
+### Add the menu to an existing N1OS system
+
+From an N1OS checkout on your computer, replace `<IP>` with your box's address and copy the three scripts.
+
+```sh
+scp image/n1 image/n1-status image/n1-timezone n1os@<IP>:
+```
+
+Log in to the N1 as `n1os` and run the following commands. This updates the maintenance scripts on the running system only. It preserves your password, time zone and existing installer.
+
+```sh
+sudo install -m 755 ~/n1 ~/n1-status ~/n1-timezone /usr/local/bin/
+n1 help
+```
+
+The menu runs on demand and adds no background service.
+
 ## Time zone
 
 The first interactive login on each system offers the following choices. Press Enter after your selection.
