@@ -27,6 +27,7 @@ usb_root() {
     [[ -f /etc/udev/rules.d/00-n1-mmc.rules && $(wc -l </proc/swaps) == 1 ]]
 }
 usb_root || fail 'Boot the N1OS USB image with no active swap'
+echo 'Detecting eMMC / 正在识别 eMMC' >&2
 modprobe meson_gx_mmc
 for i in {1..80}; do
     cards=(/sys/block/mmcblk[0-9]/device/type)
@@ -91,6 +92,7 @@ standard() {
         cmp -n 512 "$dev" "$work/new"
 }
 reserved() {
+    echo 'Checking reserved areas / 正在核对引导预留区' >&2
     # Sector zero is checked separately against the exact old or planned bytes.
     dd if="$dev" bs=1M skip=512 count=$((68*1024*1024-512)) iflag=skip_bytes,count_bytes status=none | sha256sum || return 1
     dd if="$dev" bs=1M skip=579 count=221 status=none | sha256sum || return 1
@@ -132,13 +134,15 @@ else
 fi
 echo 'Target: p1 FAT32 511 MiB @ 68 MiB, p2 ext4 6656 MiB @ 800 MiB.'
 before=$(reserved)
-echo 'Checking payloads. This may take a few minutes.'
+echo 'Preflight only. No eMMC writes yet. / 目前仅做检查，尚未写入 eMMC。'
+echo 'Each bar tracks one step. / 进度条仅表示当前步骤。'
 preflight || fail 'Corrupt installation image'
 if [[ ${1:-} == --check ]]; then
     echo "PASS preflight ($action). No data written to eMMC."
     exit 0
 fi
 [[ -t 0 && -t 1 ]] || fail 'Interactive terminal required'
+echo 'Preflight passed. Waiting for confirmation (5 min). / 预检通过，等待确认（5 分钟）。'
 echo "Type $action $disk to erase all old partitions, or press Enter to cancel."
 read -rt 300 answer || fail 'Expired or cancelled'
 [[ $answer == "$action $disk" ]] || fail 'Cancelled'
@@ -146,6 +150,7 @@ identity && cmp -n 512 "$dev" "$work/old" && unchanged &&
     plan_table "$work/verify" "${parts[@]}" && cmp "$work/new" "$work/verify" || fail 'Target changed'
 armed=yes
 if [[ $action == REPARTITION ]]; then
+    echo 'Updating partition table / 正在更新分区表' >&2
     apply_table || fail 'MBR verification failed. Keep the USB for recovery.'
     blockdev --rereadpt "$dev" && udevadm settle --timeout=30 ||
         fail 'Cannot refresh partitions. Reboot from USB and check again.'
@@ -153,6 +158,7 @@ fi
 standard && unchanged || fail 'Layout or reserved area check failed. Keep the USB for recovery.'
 deploy root "$p2" 6979321856 || fail 'Root deployment failed. Keep the USB for recovery.'
 deploy fat "$p1" 535822336 || fail 'Boot deployment failed. Keep the USB for recovery.'
+echo 'Final verification / 正在执行最终校验' >&2
 standard && unchanged && [[ $(blkid -p -s TYPE -o value "$p1") == vfat &&
     $(blkid -p -s TYPE -o value "$p2") == ext4 ]] || fail 'Final verification failed'
 echo 'PASS eMMC installation verified. Run sudo poweroff, unplug power, remove USB, then reconnect power.'

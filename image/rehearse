@@ -5,6 +5,31 @@ payload=/rootfs/usr/local/lib/n1-install
 source "$payload/lib"
 bash -n /rootfs/usr/local/sbin/n1-install-emmc
 chroot /rootfs /usr/bin/perl -c /usr/local/lib/n1-install/layout.pl
+chroot /rootfs /usr/bin/pv --version >/dev/null
+python3 - <<'PY'
+import fcntl, os, pty, re, struct, subprocess, termios
+
+def run(script, stderr=subprocess.PIPE):
+    return subprocess.run(
+        ['bash', '-c', 'set -euo pipefail; source /rootfs/usr/local/lib/n1-install/lib; ' + script],
+        env=dict(os.environ, TERM='xterm-256color'), timeout=10,
+        stdout=subprocess.PIPE, stderr=stderr)
+
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+result = run('{ printf abc; sleep 0.7; printf def; sleep 0.7; printf ghi; } | meter 9', slave)
+os.set_blocking(master, False)
+display = os.read(master, 16384)
+os.close(slave)
+os.close(master)
+assert result.returncode == 0 and result.stdout == b'abcdefghi'
+percent = [int(n) for n in re.findall(rb'(\d+)%', display)]
+assert any(0 < n < 100 for n in percent) and percent[-1] == 100 and b'\r' in display, display
+plain = run('printf abcdef | meter 3')
+assert plain.returncode == 0 and plain.stdout == b'abcdef' and not plain.stderr
+assert run('{ printf abc; exit 13; } | meter 9 | wc -c').returncode == 13
+print('PASS live terminal progress, quiet logs, untruncated streams and pipeline errors')
+PY
 bash /image/test-layout
 geometry 512 15269888 139264 1046528 1638400 13631488
 if geometry 512 15269888 139264 1046528 1638399 13631488; then exit 1; fi
@@ -21,6 +46,10 @@ if deploy root "$p1" 6979321856 || deploy fat "$p1" 100; then exit 1; fi
 mkdir bad
 cp "$payload/SHA256SUMS" bad/
 printf 'bad' > bad/emmc.root.gz
+printf 'bad' > bad/emmc.fat.gz
+if (payload=$PWD/bad; preflight) >/dev/null 2>&1; then exit 1; fi
+# Correct compressed hashes must not let a short unpacked image through.
+(cd bad && printf short | gzip > emmc.root.gz && sha256sum emmc.root.gz emmc.fat.gz >SHA256SUMS)
 if (payload=$PWD/bad; preflight) >/dev/null 2>&1; then exit 1; fi
 preflight
 deploy root "$p2" 6979321856

@@ -20,26 +20,63 @@ apply_table() {
 geometry() {
     [[ $* == '512 15269888 139264 1046528 1638400 13631488' ]]
 }
+# Keep stdout binary-clean. Only a terminal receives in-place updates.
+meter() {
+    local bytes=$1
+    if [[ -t 2 && ${TERM:-} != dumb ]]; then
+        pv --interval 0.5 --size "$bytes" --format '%p  %t  %r  %b'
+    else
+        pv --quiet
+    fi
+}
+stage() {
+    printf '\n[%s] %s\n' "$1" "$2" >&2
+}
 preflight() {
-    (cd "$payload" && sha256sum --strict -c SHA256SUMS) || return 1
-    local kind bytes digest
+    local kind bytes digest file n=0 name count manifest=''
+    command -v pv >/dev/null || { echo 'Missing pv. Cannot start installation.' >&2; return 1; }
+    stage '1/3' 'Verify compressed files / 校验压缩包'
     for kind in root fat; do
-        bytes=6979321856
-        if [[ $kind == fat ]]; then bytes=535822336; fi
-        [[ $(gzip -dc "$payload/emmc.$kind.gz" | wc -c) == "$bytes" ]] || return 1
-        digest=$(gzip -dc "$payload/emmc.$kind.gz" | sha256sum) || return 1
-        grep -Fxq "${digest%% *}  emmc.$kind" "$payload/raw.sha256" || return 1
+        file="emmc.$kind.gz"
+        bytes=$(stat -c %s "$payload/$file") || return 1
+        [[ $bytes =~ ^[1-9][0-9]*$ ]] || return 1
+        printf '%s\n' "$file" >&2
+        digest=$(meter "$bytes" <"$payload/$file" | sha256sum) || return 1
+        manifest+="${digest%% *}  $file"$'\n'
     done
+    printf '%s' "$manifest" | cmp -s - "$payload/SHA256SUMS" || return 1
+    echo 'Compressed files OK / 压缩包校验通过'
+    for kind in root fat; do
+        case $kind in
+            root) bytes=6979321856; name='Root / 系统分区' ;;
+            fat)  bytes=535822336;  name='Boot / 启动分区' ;;
+        esac
+        n=$((n+1))
+        stage "$((n+1))/3" "$name ($((bytes/1048576)) MiB)"
+        printf '  1/2  Check unpacked size / 核对解压大小\n' >&2
+        count=$(gzip -dc "$payload/emmc.$kind.gz" | meter "$bytes" | wc -c) || return 1
+        [[ $count == "$bytes" ]] || return 1
+        printf '  2/2  Verify SHA-256 / 校验镜像内容\n' >&2
+        digest=$(gzip -dc "$payload/emmc.$kind.gz" | meter "$bytes" | sha256sum) || return 1
+        grep -Fxq "${digest%% *}  emmc.$kind" "$payload/raw.sha256" || return 1
+        echo "emmc.$kind: OK"
+    done
+}
+write_stream() {
+    meter "$1" || return 1
+    printf 'Waiting for disk sync / 正在等待写入落盘\n' >&2
 }
 deploy() {
     local kind=$1 target=$2 bytes=$3 digest
     [[ $kind:$target:$bytes == "root:$p2:6979321856" || $kind:$target:$bytes == "fat:$p1:535822336" ]] || return 1
     validate "$target" "$bytes" || return 1
-    echo "Writing $target. Keep power connected."
+    stage "$kind 1/2" "Write / 写入 $target ($((bytes/1048576)) MiB)"
+    echo 'Keep power and USB connected / 请勿断电或拔盘' >&2
     unlock "$target" || return 1
-    gzip -dc "$payload/emmc.$kind.gz" | dd of="$target" bs=1M iflag=fullblock oflag=nofollow conv=fsync,notrunc${sparse:-} status=none || return 1
+    gzip -dc "$payload/emmc.$kind.gz" | write_stream "$bytes" | dd of="$target" bs=1M iflag=fullblock oflag=nofollow conv=fsync,notrunc${sparse:-} status=none || return 1
     lock "$target" || return 1
-    digest=$(dd if="$target" bs=1M iflag=direct status=none | sha256sum) || return 1
+    stage "$kind 2/2" "Read back / 回读校验 $target"
+    digest=$(dd if="$target" bs=1M iflag=direct status=none | meter "$bytes" | sha256sum) || return 1
     grep -Fxq "${digest%% *}  emmc.$kind" "$payload/raw.sha256" || return 1
     echo "Verified $kind ${digest%% *}"
 }
