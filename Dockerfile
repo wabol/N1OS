@@ -5,12 +5,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN echo 'path-include /usr/share/locale/zh_CN/*' > /etc/dpkg/dpkg.cfg.d/zz-n1os-locales
 RUN test "$(dpkg --print-architecture)" = arm64 && echo "$REFRESH" && \
     mkdir -p /etc/initramfs-tools/conf.d && echo 'FSTYPE=ext4' > /etc/initramfs-tools/conf.d/rootfs && \
+    sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources && \
     apt-get -o Acquire::Retries=4 update && apt-get -y full-upgrade && \
     apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
       linux-image-arm64 systemd-sysv systemd-resolved systemd-timesyncd dbus libpam-systemd \
       initramfs-tools busybox kmod udev iproute2 iputils-ping ethtool procps usbutils \
       openssh-server sudo ca-certificates pv dosfstools e2fsprogs less nano wireless-regdb \
-      locales whiptail htop && \
+      locales whiptail htop firmware-brcm80211 iw wpasupplicant && \
     printf '%s\n' 'en_US.UTF-8 UTF-8' 'zh_CN.UTF-8 UTF-8' > /etc/locale.gen && \
     locale-gen && update-locale LANG=en_US.UTF-8 && \
     rm -f /etc/ssh/ssh_host_* /usr/sbin/policy-rc.d /etc/apt/apt.conf.d/docker-* && \

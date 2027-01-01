@@ -24,6 +24,12 @@ usage() {
   7  n1 timezone   Set time zone / 设置时区
   8  n1 passwd     Change my password / 修改本人密码
 MENU
+    if [[ $medium == eMMC ]]; then
+        echo '  9  n1 wifi         Wi-Fi settings / 无线网络'
+        echo '     n1 wifi scan | connect | connect24 | connect5 | status'
+        echo '     n1 wifi mode auto|24|5   Saved network / 切换已保存网络的频段'
+        echo '     n1 wifi disconnect | reconnect | forget'
+    fi
     if usb_installer; then
         printf '\n  9  n1 emmc check     Preflight only / 仅预检，不写盘 (sudo)\n'
         echo '     n1 emmc install   Erases eMMC / 清空内置盘，仅限命令行'
@@ -45,6 +51,22 @@ run() {
                 return 1
             fi
             passwd ;;
+        wifi)
+            if [[ $medium != eMMC ]]; then
+                echo 'Wi-Fi requires eMMC boot / 请从 eMMC 启动，无线与内置盘共用驱动。' >&2
+                return 1
+            fi
+            case ${2-} in
+                '') wifi_menu ;;
+                status) /usr/local/lib/n1-wifi status ;;
+                scan|connect|connect24|connect5|disconnect|reconnect|forget) sudo /usr/local/lib/n1-wifi "$2" ;;
+                mode)
+                    case ${3-} in
+                        auto|24|5) sudo /usr/local/lib/n1-wifi "mode-$3" ;;
+                        *) echo 'Usage / 用法: n1 wifi mode auto|24|5' >&2; return 2 ;;
+                    esac ;;
+                *) usage >&2; return 2 ;;
+            esac ;;
         emmc)
             case ${2-} in check|install) ;; *) usage >&2; return 2 ;; esac
             if ! usb_installer; then
@@ -62,6 +84,25 @@ run() {
     esac
 }
 
+wifi_menu() {
+    local option band
+    local -a actions=(scan connect status disconnect reconnect forget connect5 connect24)
+    if ! interactive; then usage; return; fi
+    while true; do
+        printf '\n1 Scan / 扫描   2 Connect (auto) / 自动连接，优先 5 GHz   3 Status / 状态\n4 Disconnect / 断开   5 Reconnect / 恢复   6 Forget / 忘记\n7 Only 5 GHz / 仅 5 GHz   8 Only 2.4 GHz / 仅 2.4 GHz\n9 Change saved band / 切换已保存网络的频段   q Back / 返回\n> '
+        IFS= read -r option || return 0
+        case $option in
+            [1-8]) run wifi "${actions[option-1]}" ;;
+            9)
+                printf 'auto = 5 GHz first / 优先 5 GHz, 24 = 2.4 GHz, 5 = 5 GHz\n> '
+                IFS= read -r band || return 0
+                if [[ -n $band ]]; then run wifi mode "$band"; fi ;;
+            q|Q|'') return 0 ;;
+            *) echo 'Invalid choice / 请选择菜单中的编号。' ;;
+        esac
+    done
+}
+
 menu() {
     local choice
     local -a commands=(status network storage services logs top timezone passwd)
@@ -71,7 +112,7 @@ menu() {
         IFS= read -r choice || return 0
         case $choice in
             [1-8]) run "${commands[choice-1]}" ;;
-            9) run emmc check ;;
+            9) if [[ $medium == eMMC ]]; then run wifi; else run emmc check; fi ;;
             q|Q|'') return 0 ;;
             *) echo 'Invalid choice / 请选择菜单中的编号。'; continue ;;
         esac
@@ -87,7 +128,9 @@ case $# in
            help|-h|--help) usage ;;
            *) run "$1" ;;
        esac ;;
-    2) [[ $1 == emmc ]] || { usage >&2; exit 2; }
+    2) [[ $1 == emmc || $1 == wifi ]] || { usage >&2; exit 2; }
+       run "$@" ;;
+    3) [[ $1 == wifi && $2 == mode ]] || { usage >&2; exit 2; }
        run "$@" ;;
     *) usage >&2; exit 2 ;;
 esac

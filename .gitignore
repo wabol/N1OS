@@ -26,3 +26,7 @@
 !/image/confirm.pl
 !/image/test-layout
 !/image/test-confirm.py
+!/image/n1-wifi
+!/image/10-n1-wifi.conf
+!/image/30-n1-wifi.network
+!/image/test-wifi

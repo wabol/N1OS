@@ -118,6 +118,12 @@ try:
     send('n1 help')
     help_text = receive('$ ')
     assert 'n1 status' in help_text and 'n1 timezone' in help_text
+    assert ('n1 wifi scan' in help_text) == internal
+    assert ('connect5' in help_text) == internal
+    assert ('connect24' in help_text) == internal
+    assert ('n1 wifi mode auto|24|5' in help_text) == internal
+    send("n1 wifi status || printf 'NO-%s\\n' radio")
+    assert 'NO-radio' in receive('$ ')
     assert ('n1 emmc check' in help_text) == (not internal)
     assert ('n1 emmc install' in help_text) == (not internal)
     send('n1')

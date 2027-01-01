@@ -1,0 +1,119 @@
+#!/bin/bash
+set -euo pipefail
+source /usr/local/lib/n1-wifi
+command -v iw wpa_passphrase wpa_cli >/dev/null
+test -f /usr/lib/systemd/system/wpa_supplicant@.service
+grep -Fxq 'RouteMetric=2048' /etc/systemd/network/30-n1-wifi.network
+# Exercise WPA2 encoding, including an SSID which would break quoted configs.
+testdir=$(mktemp -d)
+trap 'rm -f "$testdir/profile" "$testdir/next"; rmdir "$testdir"' EXIT
+profile=$testdir/profile
+readlink() { echo /sys/class/ieee80211/phy7; }
+iw() {
+    [[ $* == 'phy phy7 info' ]] || return 1
+    printf '%s\n' '* 2412 MHz' '* 2437.0 MHz' '* 2484 MHz (disabled)' '* 5200.0 MHz' '* 5200 MHz' '* 5240 MHz (disabled)' '* 5745 MHz' '* 5955 MHz'
+}
+printf '%s\n' 'N1 "测试" #1' 'test pass ! 123' | make_profile >"$profile"
+check_profile
+test "$(stat -c %a "$profile")" = 600
+grep -Fxq $'\tssid=4e312022e6b58be8af9522202331' "$profile"
+grep -Eq $'^\tpsk=[a-f0-9]{64}$' "$profile"
+grep -Fxq $'\tkey_mgmt=WPA-PSK-SHA256 WPA-PSK' "$profile"
+grep -Fxq $'\tieee80211w=1' "$profile"
+test "$(grep -c '^network={' "$profile")" = 2
+test "$(grep -E 'priority=|freq_list=' "$profile" | tr -d '\t')" = $'priority=20\nfreq_list=5200 5745\npriority=10\nfreq_list=2412 2437'
+if grep -q 'scan_freq' "$profile"; then exit 1; fi
+! grep -q 'test pass' "$profile" || exit 1
+(
+    for mode in 5 24 auto; do
+        saved_profile "$mode" >"$testdir/next"
+        # The offline image chroot has no /dev/fd for process substitution.
+        before=$(grep -E '^[[:space:]]+(ssid|psk)=' "$profile" | sort -u)
+        after=$(grep -E '^[[:space:]]+(ssid|psk)=' "$testdir/next" | sort -u)
+        [[ -n $before && $before == "$after" ]]
+        mv "$testdir/next" "$profile"
+        grep -Fxq "# mode=$mode" "$profile"
+        if [[ $mode != auto ]]; then
+            test "$(grep -c '^network={' "$profile")" = 1
+            if [[ $mode == 5 ]]; then freqs='5200 5745'; else freqs='2412 2437'; fi
+            grep -Fxq $'\tfreq_list='"$freqs" "$profile"
+            grep -Fxq $'\tscan_freq='"$freqs" "$profile"
+        fi
+    done
+    test "$(grep -c '^network={' "$profile")" = 2
+    iw() { echo '* 2412.0 MHz'; }
+    if (saved_profile 5) >/dev/null 2>&1; then exit 1; fi
+    saved_profile auto >"$testdir/next"
+    grep -Fxq $'\tfreq_list=2412' "$testdir/next"
+    test "$(grep -c '^network={' "$testdir/next")" = 1
+    sed -i '0,/ssid=/{s/ssid=.*/ssid=abba/;}' "$profile"
+    if (saved_profile auto) >/dev/null 2>&1; then exit 1; fi
+)
+echo 'PASS mixed WPA2, optional PMF, auto priorities, band filters and saved network migration'
+if (printf 'bad\nshort\n' | make_profile) >/dev/null 2>&1; then exit 1; fi
+if (printf 'bad\033\nTest-password\n' | make_profile) >/dev/null 2>&1; then exit 1; fi
+echo 'PASS Wi-Fi commands, DHCP priority, UTF-8 SSID, private PSK profile and invalid input'
+(
+    sleep() { :; }
+    wpa_cli() { echo "wpa_state=$mock_state"; }
+    systemctl() { echo 0123456789abcdef0123456789abcdef; }
+    journalctl() { echo "private-data $mock_event"; }
+    mock_event='CTRL-EVENT-ASSOC-REJECT status_code=16'
+    address() { echo "$mock_ip"; }
+    ip() { echo "$mock_route"; }
+    mock_state=4WAY_HANDSHAKE
+    mock_ip=''
+    mock_route=''
+    expect_failure() {
+        local output
+        if output=$(wait_for_wifi 2>&1); then return 1; fi
+        [[ $output == *"$1"* && $output != *private-data* ]]
+    }
+    expect_failure 'authentication incomplete'
+    mock_state=ASSOCIATING
+    expect_failure 'Association failed before DHCP'
+    mock_event='CTRL-EVENT-SSID-TEMP-DISABLED reason=WRONG_KEY'
+    expect_failure 'Check the WPA2 passphrase'
+    mock_event='CTRL-EVENT-NETWORK-NOT-FOUND'
+    expect_failure 'Network not found'
+    mock_event='CTRL-EVENT-CONNECTED'
+    expect_failure 'did not stay connected'
+    mock_event='CTRL-EVENT-DISCONNECTED bssid=private-data reason=15 locally_generated=1'
+    expect_failure 'WPA handshake timed out'
+    mock_state=COMPLETED
+    expect_failure 'DHCP timeout'
+    mock_ip=192.0.2.3/24
+    expect_failure 'No IPv4 gateway'
+    mock_route='default via 192.0.2.1 dev wlan0 metric 2048'
+    wait_for_wifi >/dev/null
+    iw() { echo 'freq: 2412.0'; }
+    if wait_for_wifi 5 >/dev/null 2>&1; then exit 1; fi
+    wait_for_wifi 24 >/dev/null
+    iw() { echo 'freq: 5200.0'; }
+    if wait_for_wifi 24 >/dev/null 2>&1; then exit 1; fi
+    wait_for_wifi 5 >/dev/null
+    ticks=0
+    sleep() { ticks=$((ticks+1)); }
+    iw() { if (( ticks==2 )); then echo 'Not connected.'; else echo 'freq: 5200'; fi; }
+    wait_for_wifi 5 >/dev/null
+    test "$ticks" -eq 6
+)
+echo 'PASS Wi-Fi association, DHCP and gateway diagnostics'
+(
+    attempts=0
+    sleep() { :; }
+    timeout() { [[ $* == "10 networkctl reconfigure wlan0" ]] || exit 1; attempts=$((attempts+1)); }
+    wpa_cli() { echo "wpa_state=$mock_state"; }
+    mock_state=COMPLETED
+    ipv4_ready() { return 0; }
+    link_connected
+    test "$attempts" = 0
+    ipv4_ready() { return 1; }
+    mock_state=DISCONNECTED
+    link_connected
+    test "$attempts" = 0
+    mock_state=COMPLETED
+    link_connected
+    test "$attempts" = 1
+)
+echo 'PASS scoped DHCP retry after authentication'

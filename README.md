@@ -62,7 +62,27 @@ Run `n1` as your regular user to open the bilingual menu. Enter a number or pres
 | `n1 timezone` | Choose a time zone |
 | `n1 passwd` | Change your password |
 
-Menu item 9 (`n1 emmc check`) appears only when booting from USB. It runs preflight checks only. To write to eMMC, exit the menu and follow the installation steps above.
+When booting from USB, menu item 9 (`n1 emmc check`) runs preflight checks only. To write to eMMC, exit the menu and follow the installation steps above.
+
+### Onboard Wi-Fi (eMMC, v0.1.7 and later)
+
+Boot from eMMC, keep Ethernet connected and run `n1 wifi` or select item 9 in `n1`. USB boot keeps the existing storage protection because the radio and eMMC share a controller driver.
+
+1. Run `n1 wifi scan` to see frequencies, signal levels and network names.
+2. Run `n1 wifi connect` for the default automatic mode. Enter the network name and passphrase (8–63 printable ASCII characters). Password input is hidden. A successful connection replaces the single saved profile. The device stores the network key locally in a file readable and writable only by root.
+3. Run `n1 wifi status` to check signal, link rate, IPv4 address and default routes. Confirm the wireless address on your router and test access from another computer. Changing networks or disconnecting Wi-Fi can interrupt wireless SSH sessions.
+
+N1OS supports WPA2 Personal and WPA2/WPA3 transition networks that offer WPA2 access. It connects using WPA2 and can negotiate PSK-SHA256 and protected management frames. WPA3-only networks are currently unsupported.
+
+| Band mode | New connection | Change saved network |
+|---|---|---|
+| Automatic (default) | `n1 wifi connect` | `n1 wifi mode auto` |
+| 2.4 GHz only | `n1 wifi connect24` | `n1 wifi mode 24` |
+| 5 GHz only | `n1 wifi connect5` | `n1 wifi mode 5` |
+
+When both bands share the same network name and passphrase, automatic mode prefers 5 GHz during network selection and tries 2.4 GHz if no suitable 5 GHz access point is available. A working 2.4 GHz connection may stay on that band until the next network selection. Fixed modes do not switch bands. Wi-Fi menu item 9 changes the saved mode without asking for the wireless password again. Changing modes briefly disconnects Wi-Fi.
+
+After a successful connection, Wi-Fi reconnects automatically on boot. The default IPv4 route prefers Ethernet. Use `n1 wifi disconnect` to disconnect and disable automatic connection, `n1 wifi reconnect` to resume, or `n1 wifi forget` to disconnect and delete the profile.
 
 ## Time zone
 
@@ -82,4 +102,4 @@ If the zone changes, enter your current password when prompted by `sudo`. After 
 
 On an ARM64 machine with Docker, run `bash build.sh` from a fresh checkout. Find the compressed 3 GiB disk image and checksums in `dist/dev/`. The build uses Debian packages and a [pinned N1 U-Boot binary](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload). It requires no personal SSH key.
 
-GitHub Actions builds the image, rehearses installation on temporary files and uses QEMU to test USB and eMMC boot, SSH login, password policies, time zone selection and the maintenance menu. Pushing a version tag such as `v0.1.6` publishes the verified image, checksums and package list to Releases.
+GitHub Actions builds the image, rehearses installation on temporary files and uses QEMU to test USB and eMMC boot, SSH login, password policies, time zone selection and the maintenance menu. Pushing a version tag such as `v0.1.7` publishes the verified image, checksums and package list to Releases.

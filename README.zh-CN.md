@@ -62,7 +62,27 @@ U 盘和 eMMC 系统都内置了 `n1` 维护工具。登录后输入 `n1` 即可
 | `n1 timezone` | 重新选择时区 |
 | `n1 passwd` | 修改当前用户密码 |
 
-仅从 U 盘启动时，菜单才会显示第 9 项（`n1 emmc check`）。此项只做预检。要写入 eMMC，请退出菜单，按上方安装步骤操作。
+从 U 盘启动时，菜单第 9 项（`n1 emmc check`）只做预检。要写入 eMMC，请退出菜单，按上方安装步骤操作。
+
+### 板载 Wi-Fi（eMMC，v0.1.7 起）
+
+从 eMMC 启动后，保留网线，运行 `n1 wifi` 或在 `n1` 菜单选择第 9 项。U 盘模式仍保留原有的存储保护，无线和内置盘共用控制器驱动。
+
+1. 运行 `n1 wifi scan` 查看频率、信号和无线网络名称。
+2. 默认运行 `n1 wifi connect`，按提示输入网络名称和密码（8–63 个可打印 ASCII 字符）。密码输入时不回显。设备只保存一个网络，连接成功后替换旧配置，本机连接密钥仅 root 可读写。
+3. 运行 `n1 wifi status` 查看信号、链路速率、IPv4 地址和默认路由。通过路由器核对无线地址，再测试从另一台电脑访问。更换网络或断开 Wi-Fi 可能中断无线 SSH 会话。
+
+支持 WPA2 个人版及提供 WPA2 接入的 WPA2/WPA3 混合网络。混合网络上使用 WPA2，可协商 PSK-SHA256 和管理帧保护。暂不支持仅 WPA3 的网络。
+
+| 频段模式 | 新连接 | 切换已保存的网络 |
+|---|---|---|
+| 自动（默认） | `n1 wifi connect` | `n1 wifi mode auto` |
+| 仅 2.4 GHz | `n1 wifi connect24` | `n1 wifi mode 24` |
+| 仅 5 GHz | `n1 wifi connect5` | `n1 wifi mode 5` |
+
+双频使用相同网络名称和密码时，自动模式在选网时优先使用 5 GHz，找不到可用的 5 GHz 热点时会尝试 2.4 GHz。已连接 2.4 GHz 时，5 GHz 恢复后可能要等到下一次选网才会切回。固定频段模式不会跨频段回退。无线菜单第 9 项可切换已保存网络的频段，无需重新输入无线密码。切换时会短暂断开无线连接。
+
+连接成功后开机自动重连，有线 IPv4 路由优先。运行 `n1 wifi disconnect` 断开并停用自连，`n1 wifi reconnect` 恢复自连，`n1 wifi forget` 断开并删除连接配置。
 
 ## 时区选择
 
@@ -82,4 +102,4 @@ U 盘和 eMMC 各自在首次交互式登录时显示菜单。输入选项后按
 
 在装有 Docker 的 ARM64 电脑上，从干净的仓库目录执行 `bash build.sh`。产物位于 `dist/dev/`，镜像解压后为 3 GiB。构建使用 Debian 软件包和[固定版本的 N1 二级引导](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload)，无需个人 SSH 密钥。
 
-GitHub Actions 会构建镜像，在临时文件上演练安装，并用 QEMU 验证 USB 和 eMMC 启动、SSH 登录、密码策略、时区选择及维护菜单。推送版本标签（如 `v0.1.6`）后，流水线会将通过校验的镜像、校验文件和软件包清单发布到 Releases。
+GitHub Actions 会构建镜像，在临时文件上演练安装，并用 QEMU 验证 USB 和 eMMC 启动、SSH 登录、密码策略、时区选择及维护菜单。推送版本标签（如 `v0.1.7`）后，流水线会将通过校验的镜像、校验文件和软件包清单发布到 Releases。

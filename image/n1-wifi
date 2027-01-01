@@ -1,0 +1,296 @@
+#!/bin/bash
+# One WPA2-Personal profile on the N1's built-in SDIO radio.
+set -euo pipefail
+set +x
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+unit=wpa_supplicant@wlan0.service
+dir=/etc/wpa_supplicant
+profile=$dir/wpa_supplicant-wlan0.conf
+fail() { echo "$*" >&2; exit 1; }
+address() { ip -4 -o addr show dev wlan0 scope global | awk 'NR==1{print $4}'; }
+ipv4_ready() {
+    [[ -n $(address) ]] && ip -4 route show default dev wlan0 | grep -q '^default '
+}
+# The service owns this listener and stops it with the supplicant.
+watch_links() {
+    local i
+    for i in {1..50}; do
+        if [[ -S /run/wpa_supplicant/wlan0 ]]; then
+            exec wpa_cli -B -i wlan0 -a /usr/local/lib/n1-wifi
+        fi
+        sleep 0.1
+    done
+    fail 'Wi-Fi control socket not ready'
+}
+link_connected() {
+    # A band change can complete authentication without a new networkd lease.
+    # Give the normal DHCP client time, then reconfigure only the radio once.
+    local i
+    for i in {1..6}; do
+        if ipv4_ready; then return 0; fi
+        sleep 1
+    done
+    if ! ipv4_ready && wpa_cli -i wlan0 status | grep -qx 'wpa_state=COMPLETED'; then
+        echo 'N1OS Wi-Fi connected without IPv4 route, retrying DHCP on wlan0' >&2
+        timeout 10 networkctl reconfigure wlan0
+    fi
+}
+radio() {
+    [[ -d /sys/class/net/wlan0 && $(readlink -f /sys/class/net/wlan0/device/driver) == /sys/bus/sdio/drivers/brcmfmac ]] ||
+        fail 'No N1 Wi-Fi interface / 未检测到板载无线网卡'
+}
+status() {
+    radio
+    iw dev wlan0 link | awk '
+        $1=="freq:" && $2>=2412 && $2<=2484 {print "Band / 当前频段: 2.4 GHz"}
+        $1=="freq:" && $2>=5150 && $2<5925 {print "Band / 当前频段: 5 GHz"}
+        {print}'
+    ip -br -4 address show dev wlan0
+    ip -4 route show default
+    printf 'Autoconnect / 自动连接: '
+    systemctl is-enabled "$unit" 2>/dev/null || :
+}
+scan() {
+    radio
+    ip link set dev wlan0 up
+    printf 'MHz    dBm    SSID\n'
+    # iw escapes control bytes and non-ASCII bytes as \xNN.
+    for attempt in 1 2 3; do
+        if iw dev wlan0 scan | awk '
+            /^BSS / { freq=signal="?" }
+            $1=="freq:" {freq=$2}
+            $1=="signal:" {signal=$2}
+            /^[ \t]*SSID: / { sub(/^[ \t]*SSID: /,""); printf "%-6s %4.0f   %s\n",freq,signal,$0 }
+        ' | perl -pe 's/\\x([89a-fA-F][0-9a-fA-F])/chr(hex($1))/ge'; then return; fi
+        sleep 1
+    done
+    fail 'Scan failed / 扫描失败'
+}
+channels() {
+    local phy
+    phy=$(basename "$(readlink -f /sys/class/net/wlan0/phy80211)") || return 1
+    [[ $phy =~ ^phy[0-9]+$ ]] || return 1
+    iw phy "$phy" info | awk -v band="$1" '
+        $1=="*" && $2 ~ /^[25][0-9]{3}([.]0+)?$/ && $3=="MHz" &&
+        ((band==5 && $2>=5150 && $2<5925) || (band==24 && $2>=2412 && $2<=2484)) &&
+        !/disabled/ && !seen[int($2)]++ {
+            printf "%s%d", n++ ? " " : "", $2
+        }
+        END { print "" }'
+}
+network_block() {
+    # Only called by write_profile. Keep the key out of child process arguments.
+    printf 'network={\n\tssid=%s\n\tproto=RSN\n' "$name"
+    printf '\tkey_mgmt=WPA-PSK-SHA256 WPA-PSK\n\tieee80211w=1\n'
+    printf '\tpriority=%s\n\tfreq_list=%s\n' "$1" "$2"
+    if [[ $mode != auto ]]; then printf '\tscan_freq=%s\n' "$2"; fi
+    printf '\tpsk=%s\n}\n' "$key"
+}
+write_profile() {
+    local mode=$1 name=$2 key=$3 high='' low=''
+    [[ $name =~ ^([0-9a-f]{2}){1,32}$ && $key =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid saved network'
+    case $mode in
+        auto) high=$(channels 5) || return 1; low=$(channels 24) || return 1 ;;
+        5) high=$(channels 5) || return 1 ;;
+        24) low=$(channels 24) || return 1 ;;
+        *) return 2 ;;
+    esac
+    [[ -n $high || -n $low ]] || fail 'No usable channels / 所选频段没有可用信道'
+    printf '# N1OS Wi-Fi\n# mode=%s\nctrl_interface=/run/wpa_supplicant\n' "$mode"
+    # Auto scans both bands. Selection and fallback happen in wpa_supplicant.
+    if [[ -n $high ]]; then network_block 20 "$high"; fi
+    if [[ -n $low ]]; then network_block 10 "$low"; fi
+}
+saved_profile() {
+    local line name='' key='' blocks=0 names=0 keys=0
+    [[ -f $profile && ! -L $profile ]] || fail 'Run n1 wifi connect first'
+    while IFS= read -r line; do
+        case $line in
+            'network={') blocks=$((blocks+1)) ;;
+            $'\tssid='*)
+                [[ -z $name || $name == "${line#*=}" ]] || fail 'Multiple networks'
+                name=${line#*=}; names=$((names+1)) ;;
+            $'\tpsk='*)
+                [[ -z $key || $key == "${line#*=}" ]] || fail 'Multiple keys'
+                key=${line#*=}; keys=$((keys+1)) ;;
+        esac
+    done <"$profile"
+    (( blocks>=1 && blocks<=2 && blocks==names && blocks==keys )) || fail 'Invalid N1OS profile'
+    write_profile "$1" "$name" "$key"
+}
+make_profile() {
+    local ssid passphrase key name
+    IFS= read -r -p 'Wi-Fi name / 无线名称 (SSID): ' ssid || return 1
+    [[ -n $ssid && ${#ssid} -le 32 && ! $ssid =~ [[:cntrl:]] ]] ||
+        fail 'SSID must be 1–32 bytes / 名称须为 1–32 字节'
+    IFS= read -rs -p 'Wi-Fi password / 无线密码 (WPA2): ' passphrase || return 1
+    printf '\n' >&2
+    [[ ${#passphrase} -ge 8 && ${#passphrase} -le 63 && ! $passphrase =~ [^[:print:]] ]] ||
+        fail 'Use 8–63 printable ASCII characters / 请使用 8–63 个可打印 ASCII 字符'
+    # Only the derived PSK reaches disk. Do not save the plaintext comment.
+    key=$(printf '%s\n' "$passphrase" | wpa_passphrase "$ssid" 2>/dev/null |
+        sed -nE 's/^[[:space:]]*psk=([0-9a-f]{64})$/\1/p')
+    unset passphrase
+    [[ $key =~ ^[0-9a-f]{64}$ ]] || return 1
+    name=$(printf %s "$ssid" | od -An -tx1 -v | tr -d ' \n')
+    write_profile "${1-auto}" "$name" "$key"
+}
+check_profile() {
+    [[ ! -L $profile ]] || fail 'Unexpected symlink'
+    if [[ -e $profile ]]; then
+        [[ -f $profile && $(head -1 "$profile") == '# N1OS Wi-Fi' ]] ||
+            fail 'Existing external Wi-Fi configuration / 请先检查已有的外部配置'
+    fi
+}
+rollback() {
+    if (( pending )); then
+        systemctl stop "$unit" || :
+        if [[ -f $tmp/old ]]; then mv -fT "$tmp/old" "$profile"; else rm -f -- "$profile"; fi
+        if (( !enabled )); then systemctl disable "$unit" >/dev/null || :; fi
+        if (( active )); then systemctl start "$unit" || echo 'Check previous Wi-Fi connection' >&2; fi
+        echo 'Connection failed, restored previous configuration / 连接失败，已恢复原配置' >&2
+    fi
+    rm -f -- "$tmp/new" "$tmp/old"
+    rmdir "$tmp"
+}
+association_hint() {
+    # Limit diagnostics to this service invocation. Never print raw journal data.
+    local invocation events
+    invocation=$(systemctl show -p InvocationID --value "$unit" 2>/dev/null) || return 0
+    [[ $invocation =~ ^[0-9a-f]{32}$ ]] || return 0
+    events=$(journalctl -b "_SYSTEMD_INVOCATION_ID=$invocation" -n 80 -o cat --no-pager 2>/dev/null |
+        grep -Eo 'CTRL-EVENT-ASSOC-REJECT|reason=WRONG_KEY|CTRL-EVENT-NETWORK-NOT-FOUND|CTRL-EVENT-CONNECTED|CTRL-EVENT-DISCONNECTED .*reason=15( |$)' |
+        sed -E 's/^CTRL-EVENT-DISCONNECTED .*/HANDSHAKE_TIMEOUT/') || return 0
+    case $events in
+        *reason=WRONG_KEY*) echo 'Check the WPA2 passphrase / 请核对无线密码' ;;
+        *HANDSHAKE_TIMEOUT*) echo 'WPA handshake timed out / 无线密钥握手超时，请核对密码和热点安全模式' ;;
+        *CTRL-EVENT-CONNECTED*) echo 'Wi-Fi did not stay connected / 曾短暂连接，请检查热点和信号' ;;
+        *CTRL-EVENT-ASSOC-REJECT*) echo 'Association failed before DHCP. Check AP compatibility and signal / 关联失败，尚未进入 DHCP，请检查热点兼容性和信号' ;;
+        *CTRL-EVENT-NETWORK-NOT-FOUND*) echo 'Network not found. Check the SSID and scan again / 未找到网络，请核对名称并重新扫描' ;;
+    esac
+}
+band_matches() {
+    iw dev wlan0 link | awk -v mode="$1" '
+        $1=="freq:" && ((mode=="5" && $2>=5150 && $2<5925) ||
+          (mode=="24" && $2>=2412 && $2<=2484)) {ok=1}
+        END {exit !ok}'
+}
+wait_for_wifi() {
+    local i state last='' phase=starting ready=0
+    for i in {1..40}; do
+        state=$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p') || state=''
+        case $state in
+            COMPLETED)
+                if [[ -z $(address) ]]; then
+                    phase=dhcp
+                elif ! ip -4 route show default dev wlan0 | grep -q '^default '; then
+                    phase=route
+                elif [[ ${1-auto} != auto ]] && ! band_matches "$1"; then
+                    phase=band
+                else
+                    phase=verify
+                    ready=$((ready+1))
+                    if (( ready >= 4 )); then
+                        echo 'Wi-Fi connected, IPv4 ready / 认证成功，已获取地址和路由'
+                        return 0
+                    fi
+                fi ;;
+            ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) phase=auth ;;
+            SCANNING|INACTIVE|DISCONNECTED|ASSOCIATING|AUTHENTICATING) phase=association ;;
+            *) phase=starting ;;
+        esac
+        if [[ $phase != verify ]]; then ready=0; fi
+        if [[ $last != "$phase" ]]; then
+            case $phase in
+                starting) echo 'Waiting for supplicant / 等待无线服务' ;;
+                association) echo 'Scanning or associating / 正在扫描或关联热点' ;;
+                auth) echo 'Authenticating / 正在进行无线认证' ;;
+                dhcp) echo 'Authenticated, waiting for DHCP / 认证成功，等待分配 IPv4 地址' ;;
+                route) echo 'IPv4 assigned, waiting for gateway / 已获取地址，等待默认路由' ;;
+                band) echo 'Checking selected band / 核对所选频段' ;;
+                verify) echo 'Verifying connection / 正在确认连接持续可用' ;;
+            esac
+            last=$phase
+        fi
+        sleep 1
+    done
+    case $phase in
+        starting) echo 'No supplicant response / 无线服务未响应' ;;
+        association|auth) echo 'Wi-Fi authentication incomplete / 未完成无线关联和认证'
+            association_hint ;;
+        dhcp) echo 'DHCP timeout / 无线已认证，未获取 IPv4 地址' ;;
+        route) echo 'No IPv4 gateway / 已获取 IPv4 地址，但缺少默认网关' ;;
+        band) echo 'Selected band not verified / 未连接到所选频段' ;;
+        verify) echo 'Connection not stable yet / 连接尚未稳定' ;;
+    esac >&2
+    return 1
+}
+connect() {
+    radio
+    [[ -t 0 || ${2-} == saved ]] || fail 'Interactive terminal required / 请使用交互终端'
+    tmp=$(mktemp -d "$dir/.n1.XXXXXXXX")
+    pending=0; active=0; enabled=0
+    trap rollback EXIT
+    trap 'exit 130' INT TERM HUP
+    if [[ -f $profile ]]; then
+        if [[ ${2-} != saved ]]; then echo 'One saved network. Connecting replaces it / 连接成功后将替换原网络'; fi
+        cp -p -- "$profile" "$tmp/old"
+    fi
+    if [[ ${2-} == saved ]]; then
+        saved_profile "$1" >"$tmp/new"
+    else
+        make_profile "$1" >"$tmp/new"
+    fi
+    systemctl is-active --quiet "$unit" && active=1
+    systemctl is-enabled --quiet "$unit" && enabled=1
+    pending=1
+    systemctl stop "$unit"
+    mv -fT "$tmp/new" "$profile"
+    systemctl start "$unit"
+    wait_for_wifi "$1" || exit 1
+    systemctl enable "$unit"
+    pending=0
+    status
+}
+stop_wifi() {
+    [[ -f $profile ]] || fail 'No saved N1OS profile / 尚未保存无线网络'
+    printf 'This may end SSH. Type %s to continue / 可能断开 SSH，请输入 %s 确认: ' "$1" "$1"
+    local answer
+    IFS= read -r answer && [[ $answer == "$1" ]] || fail 'Cancelled / 已取消'
+    systemctl disable --now "$unit"
+    if [[ $1 == forget ]]; then
+        rm -- "$profile"
+        echo 'Network forgotten / 已删除无线配置'
+    else
+        echo 'Disconnected. Use n1 wifi reconnect to resume / 已断开并关闭自连，可运行 n1 wifi reconnect 恢复'
+    fi
+}
+main() {
+    if [[ ${1-} == watch || ${1-} == wlan0 ]]; then
+        [[ $EUID == 0 ]] || exit 1
+        [[ -f $profile && ! -L $profile && $(head -1 "$profile") == '# N1OS Wi-Fi' ]] || return 0
+        if [[ $1 == watch ]]; then watch_links; elif [[ ${2-} == CONNECTED ]]; then link_connected; fi
+        return 0
+    fi
+    [[ $# == 1 ]] || exit 2
+    if [[ $1 == status ]]; then status; return; fi
+    [[ $EUID == 0 && -d $dir && ! -L $dir ]] || fail 'Use the n1 wifi command'
+    exec 9>/run/n1-wifi.lock
+    flock -n 9 || fail 'Wi-Fi busy / 无线网络正忙'
+    check_profile
+    case $1 in
+        scan) scan ;;
+        connect) connect auto ;;
+        connect24) connect 24 ;;
+        connect5) connect 5 ;;
+        mode-auto|mode-24|mode-5) connect "${1#mode-}" saved ;;
+        disconnect|forget) stop_wifi "$1" ;;
+        reconnect)
+            radio
+            [[ -f $profile ]] || fail 'Run n1 wifi connect first'
+            systemctl enable --now "$unit" ;;
+        *) exit 2 ;;
+    esac
+}
+if [[ $0 == "${BASH_SOURCE[0]}" ]]; then main "$@"; fi

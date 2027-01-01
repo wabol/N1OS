@@ -47,6 +47,20 @@ mkdir -p etc/systemd/system/sshd-keygen.service.d
 printf '[Unit]\nConditionFirstBoot=\nConditionPathExists=!/etc/ssh/ssh_host_ed25519_key\n' >etc/systemd/system/sshd-keygen.service.d/10-n1.conf
 ln -sfn /usr/share/zoneinfo/Etc/UTC etc/localtime
 install -m 755 /image/n1 /image/n1-status /image/n1-timezone usr/local/bin/
+install -Dm 755 /image/n1-wifi usr/local/lib/n1-wifi
+install -Dm 644 /image/10-n1-wifi.conf etc/systemd/system/wpa_supplicant@wlan0.service.d/10-n1-wifi.conf
+install -m 644 /image/30-n1-wifi.network etc/systemd/network/
+install -d -m 755 etc/wpa_supplicant
+# Use the BCM43455 board profile used by the community Phicomm N1 port.
+fw=usr/lib/firmware/brcm/brcmfmac43455-sdio
+ln -s brcmfmac43455-sdio.raspberrypi,3-model-b-plus.txt "$fw.phicomm,n1.txt"
+for suffix in bin clm_blob phicomm,n1.txt; do chroot /rootfs test -s "/$fw.$suffix"; done
+# This offline chroot has no devtmpfs. A redirect may create a regular file.
+[[ ! -e dev/null || -c dev/null ]]
+chroot /rootfs /bin/bash -s </image/test-wifi
+if [[ -f dev/null && ! -L dev/null ]]; then rm -- dev/null; fi
+test ! -e etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+test -z "$(find etc/wpa_supplicant -name '.n1.*' -print -quit)"
 install -m 644 /image/n1-login.sh etc/profile.d/n1-login.sh
 bash -n usr/local/bin/n1
 bash -n usr/local/bin/n1-timezone
