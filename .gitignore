@@ -8,6 +8,7 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/image.yml
+!/.github/workflows/tools.yml
 !/image/
 !/image/build
 !/image/check
@@ -30,3 +31,12 @@
 !/image/10-n1-wifi.conf
 !/image/30-n1-wifi.network
 !/image/test-wifi
+!/image/TOOLS_VERSION
+!/image/n1-tools.signers
+!/image/install-tools
+!/image/n1-update
+!/tools/
+!/tools/pack
+!/tools/test-update
+!/tools/README.md
+!/tools/Dockerfile

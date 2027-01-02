@@ -1,0 +1,149 @@
+#!/bin/bash -p
+# Local trust anchor. This program and its signers are never part of an update.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+unset TAR_OPTIONS BASH_ENV ENV
+umask 077
+base=/usr/local/lib/n1-tools
+signers=/etc/n1-tools/allowed_signers
+channel=https://github.com/wabol/N1OS/releases/download/n1-tools-stable
+files=(VERSION n1 n1-status n1-timezone n1-wifi)
+die() { echo "n1: $*" >&2; exit 1; }
+version() {
+    local v part='(0|[1-9][0-9]{0,5})'
+    v=$(cat "$1")
+    [[ $v =~ ^$part[.]$part[.]$part$ ]] && printf '%s\n' "$v" | cmp -s - "$1" ||
+        die 'Invalid tool version / 工具版本无效'
+    printf '%s\n' "$v"
+}
+verify_tree() {
+    local f
+    for f in "${files[@]}" SHA256SUMS; do
+        [[ -f $1/$f && ! -L $1/$f ]] || return 1
+    done
+    (cd "$1" && sha256sum "${files[@]}" | cmp -s - SHA256SUMS) || return 1
+    for f in "${files[@]:1}"; do
+        [[ -x $1/$f ]] && bash -n "$1/$f" || return 1
+    done
+    sh -n "$1/n1-status"
+}
+fetch() {
+    # Never use a user's curl config, HTTP redirects or an unbounded response.
+    curl -q --proto '=https' --proto-redir '=https' -fsSL --max-redirs 5 \
+        --connect-timeout 12 --max-time 60 --max-filesize "$2" \
+        "$channel/$1" -o "$work/$1" || die 'Download failed / 下载失败，未安装'
+    [[ $(stat -c %s "$work/$1") -le $2 ]] || die 'File too large'
+}
+download() {
+    [[ -f $signers && ! -L $signers && $(stat -c %u:%a "$signers") == 0:644 ]] &&
+        grep -Eq '^n1os-tools ssh-ed25519 [A-Za-z0-9+/=]+$' "$signers" ||
+        die 'No trusted release key / 尚未配置可信发布公钥'
+    fetch n1-tools.tar.sig 8192
+    fetch n1-tools.tar 1048576
+    ssh-keygen -Y verify -f "$signers" -I n1os-tools -n n1os-tools-v1 \
+        -s "$work/n1-tools.tar.sig" <"$work/n1-tools.tar" >/dev/null ||
+        die 'Bad release signature / 工具包签名无效'
+    # Read only the five exact members. No archive paths, links or modes are installed.
+    local archive=$work/n1-tools.tar f
+    tar -tf "$archive" | cmp -s - <(printf '%s\n' "${files[@]}") || die 'Unexpected package contents'
+    tar -tvf "$archive" | awk 'substr($1,1,1)!="-" {exit 1}' || die 'Non-regular member'
+    mkdir "$work/new"
+    for f in "${files[@]}"; do
+        (ulimit -f 256; tar -xOf "$archive" -- "$f" >"$work/new/$f")
+        [[ -s $work/new/$f ]] || die 'Empty member'
+        if [[ $f != VERSION ]]; then bash -n "$work/new/$f"; fi
+    done
+    sh -n "$work/new/n1-status"
+    (cd "$work/new" && sha256sum "${files[@]}" >SHA256SUMS)
+}
+cleanup() {
+    if [[ -n $stage && $(readlink "$base/live") == "${stage##*/}" ]]; then
+        # Interrupted during the post-switch check. Never delete a live generation.
+        switch_to "$old" || return 1
+    fi
+    if [[ -n $stage && $(readlink "$base/live") != "${stage##*/}" ]]; then
+        rm -rf -- "$stage"
+    fi
+    rm -rf -- "$work"
+}
+switch_to() {
+    local target=$1
+    ln -s "$target" "$work/link"
+    mv -Tf "$work/link" "$base/live"
+    sync -f "$base"
+}
+[[ $# == 1 && -s /etc/n1os-release && $(cat /etc/debian_version) == 13* &&
+    $(dpkg --print-architecture) == arm64 ]] || die 'Requires N1OS Debian 13 arm64'
+case ${1-} in
+    check) work=$(mktemp -d /tmp/n1-check.XXXXXXXX) ;;
+    update|rollback)
+        [[ $EUID == 0 && -t 0 ]] || die 'Use n1 in an interactive terminal / 请在交互终端运行 n1'
+        exec 9>/run/n1-update.lock
+        flock -n 9 || die 'Another update is running / 正在升级'
+        work=$(mktemp -d "$base/.work.XXXXXXXX") ;;
+    *) exit 2 ;;
+esac
+stage=''
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+old=$(readlink "$base/live")
+[[ $old =~ ^gen[.][[:alnum:]]{8}$ && -d $base/$old && ! -L $base/$old ]] || die 'Invalid local installation'
+current=$base/$old/current
+installed=$(version "$current/VERSION")
+high=$(version "$base/$old/highest")
+dpkg --compare-versions "$high" ge "$installed" || die 'Invalid local version history'
+echo "n1 tools / 当前版本 $installed"
+if [[ $1 == rollback ]]; then
+    source_dir=$base/$old/previous
+    verify_tree "$source_dir" || die 'No verified previous version / 没有可校验的上一版'
+    target=$(version "$source_dir/VERSION")
+    confirm=ROLLBACK
+else
+    verify_tree "$current" || die 'Local changes detected / 本地工具已修改，停止升级'
+    download
+    source_dir=$work/new
+    target=$(version "$source_dir/VERSION")
+    echo "Verified release / 已验签版本 $target"
+    if [[ $target == "$high" ]]; then
+        cmp -s "$source_dir/SHA256SUMS" "$base/$old/highest.sums" ||
+            die 'Same version with different content / 同版本内容不一致'
+    fi
+    dpkg --compare-versions "$target" ge "$high" || die 'Older release rejected / 拒绝旧版本'
+    if [[ $target == "$installed" ]]; then
+        echo 'Already current / 已是最新版本'
+        exit 0
+    fi
+    [[ $1 != check ]] || exit 0
+    high=$target
+    confirm=UPDATE
+fi
+printf 'n1 %s -> %s. Type %s to continue / 输入 %s 确认: ' "$installed" "$target" "$confirm" "$confirm"
+IFS= read -r answer && [[ $answer == "$confirm" ]] || die 'Cancelled / 已取消'
+stage=$(mktemp -d "$base/gen.XXXXXXXX")
+mkdir "$stage/current"
+install -m644 "$source_dir/VERSION" "$stage/current/VERSION"
+for f in "${files[@]:1}"; do install -m755 "$source_dir/$f" "$stage/current/$f"; done
+install -m644 "$source_dir/SHA256SUMS" "$stage/current/SHA256SUMS"
+printf '%s\n' "$high" >"$stage/highest"
+chmod 644 "$stage/highest"
+chmod 755 "$stage" "$stage/current"
+verify_tree "$stage/current" || die 'Staging failed'
+if [[ $1 == update ]]; then
+    install -m644 "$source_dir/SHA256SUMS" "$stage/highest.sums"
+    cp -a "$current" "$stage/previous"
+    verify_tree "$stage/previous" || die 'Backup verification failed'
+else
+    install -m644 "$base/$old/highest.sums" "$stage/highest.sums"
+fi
+# No services are restarted. Only one symlink changes at activation.
+sync -f "$base"
+switch_to "${stage##*/}"
+if ! verify_tree "$base/live/current" ||
+    ! timeout 8 /usr/local/bin/n1 help | grep -F 'n1 update --check' >/dev/null ||
+    ! timeout 8 /usr/local/bin/n1 version | grep -Fx "n1 tools $target" >/dev/null; then
+    switch_to "$old"
+    die 'Health check failed, restored previous tools / 自检失败，已恢复'
+fi
+stage=''
+rm -rf -- "$base/$old"
+echo "n1 tools $target OK"

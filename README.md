@@ -64,6 +64,19 @@ Run `n1` as your regular user to open the bilingual menu. Enter a number or pres
 
 When booting from USB, menu item 9 (`n1 emmc check`) runs preflight checks only. To write to eMMC, exit the menu and follow the installation steps above.
 
+### Updating n1 separately (v0.1.8 onwards)
+
+The v0.1.8 development image includes the updater. Stock v0.1.7 installations need [one-time setup](tools/README.md). The updater verifies downloads from the [GitHub tools channel](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) with the bundled release public key. Use menu items 10–12 or the following commands.
+
+| Command | Purpose |
+| --- | --- |
+| `n1 version` | Show image and tool versions separately |
+| `n1 update --check` | Download and verify the package without installing it |
+| `n1 update` | Review the verified version change and type `UPDATE` to install |
+| `n1 rollback` | Type `ROLLBACK` to restore the previous tools offline, one step only |
+
+Only the menu, status, time zone and Wi-Fi tools on the running system change. Updates leave networking running and do not modify the installer image. Keep applying Debian security updates via APT.
+
 ### Onboard Wi-Fi (eMMC, v0.1.7 and later)
 
 Boot from eMMC, keep Ethernet connected and run `n1 wifi` or select item 9 in `n1`. USB boot keeps the existing storage protection because the radio and eMMC share a controller driver.

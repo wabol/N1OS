@@ -3,6 +3,7 @@
 set -uo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 installer=/usr/local/sbin/n1-install-emmc
+updater=/usr/local/lib/n1-update
 medium=unknown
 case "$(findmnt -nro LABEL / 2>/dev/null)" in
     N1ROOT)     grep -Fqw n1os.source=usb /proc/cmdline && medium=USB ;;
@@ -34,10 +35,27 @@ MENU
         printf '\n  9  n1 emmc check     Preflight only / 仅预检，不写盘 (sudo)\n'
         echo '     n1 emmc install   Erases eMMC / 清空内置盘，仅限命令行'
     fi
+    cat <<'MENU'
+
+ 10  n1 update --check   Check signed release / 检查工具更新
+ 11  n1 update           Update tools / 升级工具 (sudo)
+ 12  n1 rollback         Restore previous tools offline / 离线回退工具 (sudo)
+     n1 version          Image and tool versions / 镜像与工具版本
+MENU
 }
 
 run() {
     case $1 in
+        version)
+            printf 'N1OS ' && cat /etc/n1os-release &&
+                printf 'n1 tools ' && cat /usr/local/lib/n1-tools/live/current/VERSION ;;
+        update|rollback)
+            if [[ ${2-} == --check ]]; then
+                "$updater" check
+            else
+                interactive || { echo 'Interactive terminal required / 请在交互终端运行。' >&2; return 1; }
+                sudo "$updater" "$1"
+            fi ;;
         status) /usr/local/bin/n1-status ;;
         network) ip -br addr && ip route && resolvectl dns ;;
         storage) lsblk -o NAME,SIZE,RO,FSTYPE,LABEL,MOUNTPOINT && df -hT / ;;
@@ -113,6 +131,9 @@ menu() {
         case $choice in
             [1-8]) run "${commands[choice-1]}" ;;
             9) if [[ $medium == eMMC ]]; then run wifi; else run emmc check; fi ;;
+            10) run update --check ;;
+            11) run update && return 0 ;;
+            12) run rollback && return 0 ;;
             q|Q|'') return 0 ;;
             *) echo 'Invalid choice / 请选择菜单中的编号。'; continue ;;
         esac
@@ -128,7 +149,7 @@ case $# in
            help|-h|--help) usage ;;
            *) run "$1" ;;
        esac ;;
-    2) [[ $1 == emmc || $1 == wifi ]] || { usage >&2; exit 2; }
+    2) [[ $1 == emmc || $1 == wifi || ( $1 == update && $2 == --check ) ]] || { usage >&2; exit 2; }
        run "$@" ;;
     3) [[ $1 == wifi && $2 == mode ]] || { usage >&2; exit 2; }
        run "$@" ;;

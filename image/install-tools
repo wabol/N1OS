@@ -1,0 +1,97 @@
+#!/bin/bash -p
+# Install from trusted local image sources. Never invoked by the online updater.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 022
+cd "$(dirname "$0")"
+die() { echo "install-tools: $*" >&2; exit 1; }
+[[ $EUID == 0 && $# == 1 ]] || die 'Run as root with --image or --migrate'
+case $1 in
+    --image) root=/rootfs ;;
+    --migrate)
+        root=''
+        [[ $(cat /etc/n1os-release) == v0.1.7 ]] || die 'Requires stock N1OS v0.1.7'
+        exec 9>/run/n1-update.lock
+        flock -n 9 || die 'Another installation is running'
+        for cmd in curl ssh-keygen tar flock cmp; do command -v "$cmd" >/dev/null || die "Missing $cmd"; done
+        sha256sum -c - <<'STOCK' || die 'Local tools differ from v0.1.7. Nothing changed.'
+cf5d5e039900f11d9d7459cc8e67b88b11bff88a68d6a478254e5718f59cee3e  /usr/local/bin/n1
+fa947c11b3690d195cfc64d34105653a889e95db75a7447153ddc606f1bc1983  /usr/local/bin/n1-status
+cde6835675dde22ff25d79efdce7a90e6d87727f4abeac549b6d69e63eb29e89  /usr/local/bin/n1-timezone
+fb4919b32204694f755aded819ff41f7592b9e78af19ccf4eadaa55bb28a611f  /usr/local/lib/n1-wifi
+STOCK
+        ;;
+    *) die 'Expected --image or --migrate' ;;
+esac
+[[ $(dpkg --print-architecture) == arm64 && $(cat "$root/etc/debian_version") == 13* ]] || die 'Requires Debian 13 arm64'
+if grep -qv '^#' n1-tools.signers; then
+    # Reject unrelated keys, extra principals or private material in the build input.
+    awk '/^#/ {next}
+         !/^n1os-tools ssh-ed25519 [A-Za-z0-9+\/=]+$/ {bad=1; next}
+         {n++; print $2, $3}
+         END {exit (bad || n!=1)}' n1-tools.signers |
+        ssh-keygen -lf - | grep -Fq '(ED25519)' || die 'Invalid release public key'
+else
+    die 'Missing release public key'
+fi
+prefix=$root/usr/local
+base=$prefix/lib/n1-tools
+trust=$root/etc/n1-tools
+helper=$prefix/lib/n1-update
+paths=("$prefix"/bin/{n1,n1-status,n1-timezone} "$prefix/lib/n1-wifi")
+for f in "$base" "$trust" "$helper"; do
+    [[ ! -e $f && ! -L $f ]] || die "Already exists $f"
+done
+for f in "${paths[@]}"; do
+    [[ ! -L $f && ( ! -e $f || ( $1 == --migrate && -f $f ) ) ]] || die "Unexpected file $f"
+    bash -n "${f##*/}"
+done
+bash -n n1-update
+grep -Ex '(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}' TOOLS_VERSION | cmp -s - TOOLS_VERSION
+test "$(wc -l <TOOLS_VERSION)" = 1
+mkdir -p "$prefix/bin" "$prefix/lib"
+mkdir "$base"
+restore() {
+    local f
+    for f in "${paths[@]}"; do
+        if [[ -L $f ]]; then
+            if [[ -f $base/legacy/${f##*/} ]]; then
+                cp -aT --remove-destination "$base/legacy/${f##*/}" "$f" || return 1
+            else
+                unlink "$f"
+            fi
+        fi
+    done
+    rm -f "$helper" "$trust/allowed_signers"
+    rmdir "$trust" 2>/dev/null || :
+    rm -rf "$base"
+}
+trap restore EXIT
+trap 'exit 130' INT HUP TERM
+gen=$base/gen.original
+mkdir "$trust" "$gen" "$gen/current"
+install -m644 n1-tools.signers "$trust/allowed_signers"
+install -m755 n1-update "$helper"
+install -m644 TOOLS_VERSION "$gen/highest"
+install -m644 TOOLS_VERSION "$gen/current/VERSION"
+install -m755 n1 n1-status n1-timezone n1-wifi "$gen/current/"
+(cd "$gen/current" && sha256sum VERSION n1 n1-status n1-timezone n1-wifi >SHA256SUMS)
+cp "$gen/current/SHA256SUMS" "$gen/highest.sums"
+ln -s gen.original "$base/live"
+if [[ $1 == --migrate ]]; then
+    mkdir -m700 "$base/legacy"
+    cp -a "${paths[@]}" "$base/legacy/"
+    sync -f "$base"
+fi
+for f in "${paths[@]}"; do
+    target=n1-tools/live/current/${f##*/}
+    if [[ $f == "$prefix/bin/"* ]]; then target=../lib/$target; fi
+    ln -s "$target" "$base/link"
+    mv -Tf "$base/link" "$f"
+    test -x "$f"
+done
+if [[ $1 == --migrate ]]; then
+    "$prefix/bin/n1" version
+    sync -f "$base"
+fi
+trap - EXIT

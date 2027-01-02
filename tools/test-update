@@ -1,0 +1,201 @@
+#!/bin/bash
+# Run from a checkout with tag v0.1.7. Only a disposable, offline container may
+# run the inner tests. The checkout is mounted read-only without .git.
+set -euo pipefail
+if [[ ${1-} != --inside ]]; then
+    cd "$(dirname "$0")/.."
+    git archive v0.1.7 image/n1 image/n1-status image/n1-timezone image/n1-wifi |
+        docker run --rm -i --platform linux/arm64 --network none --security-opt=no-new-privileges \
+            -v "$PWD/image:/src/image:ro" -v "$PWD/tools:/src/tools:ro" \
+            --entrypoint bash n1os-local:tool-tests /src/tools/test-update --inside
+    exit
+fi
+[[ -f /.dockerenv && ! -e /etc/n1os-release && ! -e /rootfs && $EUID == 0 ]]
+trap 'echo "FAIL at line $LINENO" >&2' ERR
+printf '127.0.1.1 %s\n' "$(hostname)" >>/etc/hosts
+cd "$(mktemp -d)"
+mkdir stock web /rootfs /rootfs/etc
+tar -xf - -C stock
+cp /etc/debian_version /rootfs/etc
+bash /src/image/install-tools --image
+cmp /src/image/n1-tools.signers /rootfs/etc/n1-tools/allowed_signers
+test "$(stat -c '%u:%a' /rootfs/etc/n1-tools/allowed_signers)" = 0:644
+for f in bin/n1 bin/n1-status bin/n1-timezone lib/n1-wifi lib/n1-update; do
+    test -x "/rootfs/usr/local/$f"
+done
+echo 'PASS clean image installation'
+cp -R /src/{image,tools} .
+echo v0.1.7 >/etc/n1os-release
+install -m755 stock/image/{n1,n1-status,n1-timezone} /usr/local/bin/
+install -m755 stock/image/n1-wifi /usr/local/lib/
+base=/usr/local/lib/n1-tools
+helper=/usr/local/lib/n1-update
+expect_fail() {
+    local message=$1
+    shift
+    if "$@" >result 2>&1 || ! grep -Fq "$message" result; then
+        cat result >&2
+        echo "Expected failure containing $message" >&2
+        exit 1
+    fi
+}
+tty_run() { printf '%s\n' "$1" | script -qec "$2" /dev/null; }
+check() { runuser -u nobody -- /usr/local/bin/n1 update --check; }
+assert_version() {
+    test "$(n1 version)" = "$(printf 'N1OS v0.1.7\nn1 tools %s' "$1")"
+    (cd "$base/live/current" && sha256sum --quiet -c SHA256SUMS)
+    test -z "$(find "$base" -maxdepth 1 -name '.work.*' -print)"
+}
+for k in good wrong; do ssh-keygen -q -t ed25519 -N '' -f "$k"; done
+echo '# empty' >image/n1-tools.signers
+expect_fail 'Missing release public key' bash image/install-tools --migrate
+awk '{print "n1os-tools", $1, $2}' good.pub >image/n1-tools.signers
+cp image/n1-tools.signers valid
+echo 'unexpected' >>image/n1-tools.signers
+expect_fail 'Invalid release public key' bash image/install-tools --migrate
+cp valid image/n1-tools.signers
+echo '# custom' >>/usr/local/bin/n1
+expect_fail 'Local tools differ' bash image/install-tools --migrate
+test ! -e "$base"
+grep -Fxq '# custom' /usr/local/bin/n1
+install -m755 stock/image/n1 /usr/local/bin/
+bash image/install-tools --migrate
+expect_fail 'Already exists' bash image/install-tools --image
+for f in n1 n1-status n1-timezone n1-wifi; do cmp "stock/image/$f" "$base/legacy/$f"; done
+start=$(cat image/TOOLS_VERSION)
+next_major=$(( ${start%%.*} + 1 ))
+upgrade=$next_major.0.0
+broken=$next_major.1.0
+assert_version "$start"
+echo 'PASS stock migration, backups and refusal of local edits or invalid trust'
+install -Dm644 image/30-n1-wifi.network /etc/systemd/network/30-n1-wifi.network
+mkdir -p /etc/wpa_supplicant
+bash image/test-wifi
+echo fixture >/etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+# The test endpoint uses real TLS and curl. Only the installed fixture changes.
+grep -Fxq 'channel=https://github.com/wabol/N1OS/releases/download/n1-tools-stable' "$helper"
+sed -i 's|^channel=.*|channel=https://127.0.0.1:18443|' "$helper"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+    -addext subjectAltName=IP:127.0.0.1 -keyout tls.key -out tls.crt 2>/dev/null
+cat tls.crt >>/etc/ssl/certs/ca-certificates.crt
+start_server() {
+python3 - >server.log 2>&1 <<'SERVER' &
+import http.server, ssl, os
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain('tls.crt', 'tls.key')
+httpd = http.server.HTTPServer(('127.0.0.1',18443), http.server.SimpleHTTPRequestHandler)
+httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+os.chdir('web')
+httpd.serve_forever()
+SERVER
+server=$!
+trap 'kill "$server" 2>/dev/null || :' EXIT
+for i in {1..30}; do
+    if curl -qfs https://127.0.0.1:18443/ >/dev/null; then break; fi
+    sleep .1
+done
+curl -qfs https://127.0.0.1:18443/ >/dev/null
+}
+start_server
+sha256sum "$helper" /etc/{n1os-release,n1-tools/allowed_signers,wpa_supplicant/wpa_supplicant-wlan0.conf} >untouched
+tarball=web/n1-tools.tar
+sign() {
+    rm -f "$tarball.sig"
+    ssh-keygen -q -Y sign -f "${1:-good}" -n "${2:-n1os-tools-v1}" "$tarball"
+}
+pack() {
+    printf '%s\n' "$1" >image/TOOLS_VERSION
+    rm -f "$tarball"
+    python3 tools/pack "$tarball" >/dev/null
+    sign
+}
+anchor=/etc/n1-tools/allowed_signers
+cp "$anchor" pinned
+echo '# empty' >"$anchor"
+expect_fail 'No trusted release key' check
+cp pinned "$anchor"
+expect_fail 'Download failed' check
+pack "$start"
+python3 tools/pack duplicate.tar
+cmp "$tarball" duplicate.tar
+sha256sum duplicate.tar
+check | grep -F 'Already current'
+tty_run $'10\nq' 'n1' | grep -F 'Already current'
+expect_fail 'n1 update --check' n1 update --force
+echo '# local' >>image/n1
+pack "$start"
+expect_fail 'Same version' check
+pack 0.0.1
+expect_fail 'Older release' check
+pack "$upgrade"
+sign wrong
+expect_fail 'Bad release signature' check
+sign good other-namespace
+expect_fail 'Bad release signature' check
+sign
+printf x >>"$tarball"
+expect_fail 'Bad release signature' tty_run UPDATE 'n1 update'
+pack "$upgrade"
+tar -rf "$tarball" pinned
+sign
+expect_fail 'Unexpected package contents' check
+rm -f "$tarball"
+mkdir bad
+cp image/{n1,n1-status,n1-timezone} bad/
+cp image/TOOLS_VERSION bad/VERSION
+ln -s n1 bad/n1-wifi
+tar -cf "$tarball" -C bad VERSION n1 n1-status n1-timezone n1-wifi
+sign
+expect_fail 'Non-regular member' check
+assert_version "$start"
+echo 'PASS HTTPS, reproducible package, tamper, signer, namespace, members, same and older versions'
+pack "$upgrade"
+check | grep -F 'Verified release'
+cp "$base/live/current/n1-timezone" original
+echo '# modified' >>"$base/live/current/n1-timezone"
+expect_fail 'Local changes detected' check
+cp original "$base/live/current/n1-timezone"
+expect_fail 'Interactive terminal' n1 update </dev/null
+expect_fail 'Cancelled' tty_run NO 'n1 update'
+expect_fail 'Another update' flock /run/n1-update.lock script -qec 'n1 update' /dev/null
+test "$(readlink "$base/live")" = gen.original
+assert_version "$start"
+echo 'PASS read-only check as nobody, required TTY, cancellation and lock'
+# Simulate SIGTERM in the short activation window on the disposable copy only.
+cp "$helper" before_fault
+sed -i '/^switch_to "[$]/a kill -TERM "$$"' "$helper"
+if tty_run UPDATE 'n1 update' >result 2>&1; then exit 1; else test "$?" = 130; fi
+cp before_fault "$helper"
+assert_version "$start"
+test "$(readlink "$base/live")" = gen.original
+echo 'PASS interrupted activation restored original generation'
+tty_run UPDATE 'n1 update'
+assert_version "$upgrade"
+check | grep -F 'Already current'
+cp image/n1 n1.ok
+printf '#!/bin/bash\nexit 0\n' >image/n1
+pack "$broken"
+expect_fail 'Health check failed' tty_run UPDATE 'n1 update'
+assert_version "$upgrade"
+cp n1.ok image/n1
+pack "${start%.*}.$(( ${start##*.} + 1 ))"
+kill "$server"
+wait "$server" || :
+trap - EXIT
+tty_run ROLLBACK 'n1 rollback'
+assert_version "$start"
+expect_fail 'No verified previous' tty_run ROLLBACK 'n1 rollback'
+test "$(cat "$base/live/highest")" = "$upgrade"
+start_server
+expect_fail 'Older release' check
+echo '# republished with changed contents' >>image/n1
+pack "$upgrade"
+expect_fail 'Same version' check
+cp n1.ok image/n1
+pack "$upgrade"
+check | grep -F 'Verified release'
+assert_version "$start"
+echo 'PASS rollback retains version and content history against replay'
+sha256sum -c untouched
+test "$(find "$base" -maxdepth 1 -type d -name 'gen.*' | wc -l)" = 1
+echo 'PASS confirmed activation, failed self-test recovery, offline rollback and preserved configuration'

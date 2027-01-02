@@ -1,0 +1,40 @@
+name: n1 tools
+on:
+  workflow_dispatch:
+  push:
+    tags: ['tools-v*']
+  pull_request:
+    paths:
+      - 'image/n1*'
+      - 'image/TOOLS_VERSION'
+      - 'image/install-tools'
+      - 'tools/**'
+      - '.github/workflows/tools.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # test migration from the v0.1.7 tag
+      - name: Verify version and exercise isolated upgrade
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "tools-v$(cat image/TOOLS_VERSION)" ]]
+          fi
+          docker build --platform linux/arm64 -t n1os-local:tool-tests - <tools/Dockerfile
+          bash tools/test-update
+          python3 tools/pack n1-tools.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: n1-tools-unsigned
+          path: n1-tools.tar
+          if-no-files-found: error
+          retention-days: 7

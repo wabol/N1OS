@@ -118,6 +118,9 @@ try:
     send('n1 help')
     help_text = receive('$ ')
     assert 'n1 status' in help_text and 'n1 timezone' in help_text
+    assert 'n1 update --check' in help_text and 'n1 rollback' in help_text
+    send('n1 version')
+    assert 'n1 tools ' in receive('$ ')
     assert ('n1 wifi scan' in help_text) == internal
     assert ('connect5' in help_text) == internal
     assert ('connect24' in help_text) == internal

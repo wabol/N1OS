@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
 echo "N1OS $(cat /etc/n1os-release) | Debian $(cat /etc/debian_version) | $(uname -r)"
+tools=/usr/local/lib/n1-tools/live
+echo "n1 tools $(cat "$tools/current/VERSION")"
+if [ -r "$tools/previous/VERSION" ]; then
+    printf 'Rollback available / 可回退至 %s (n1 rollback)\n' "$(cat "$tools/previous/VERSION")"
+fi
 findmnt -nro SOURCE,FSTYPE,OPTIONS /
 printf 'Time zone: %s | %s\n' "$(timedatectl show -p Timezone --value)" "$(date '+%F %T %Z')"
 ip -br -4 addr
