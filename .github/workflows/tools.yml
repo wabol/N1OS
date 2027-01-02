@@ -10,6 +10,7 @@ on:
       - 'image/install-tools'
       - 'tools/**'
       - '.github/workflows/tools.yml'
+      - '!**/*.md'
 
 permissions:
   contents: read
