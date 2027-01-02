@@ -66,7 +66,7 @@ When booting from USB, menu item 9 (`n1 emmc check`) runs preflight checks only.
 
 ### Updating n1 separately (v0.1.8 onwards)
 
-N1OS v0.1.8 includes the updater and n1 tools 1.0.1. Stock v0.1.7 installations need [one-time setup](tools/README.md). The updater verifies downloads from the [GitHub tools channel](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) with the bundled release public key. Use menu items 10–12 or the following commands.
+N1OS v0.1.8 includes the updater and n1 tools 1.0.1. Stock v0.1.7 installations need [one-time setup](tools/README.md#stock-v017). The updater verifies downloads from the [GitHub tools channel](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) with the bundled release public key. Use menu items 10–12 or the following commands.
 
 | Command | Purpose |
 | --- | --- |

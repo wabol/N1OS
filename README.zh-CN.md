@@ -66,7 +66,7 @@ U 盘和 eMMC 系统都内置了 `n1` 维护工具。登录后输入 `n1` 即可
 
 ### 单独更新 n1 工具（v0.1.8 起）
 
-N1OS v0.1.8 内置更新器和 n1 工具 1.0.1。原版 v0.1.7 需要[一次性接入](tools/README.md)。更新器从 [GitHub 工具通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 下载并使用系统内置的发布公钥验签。输入 `n1` 选择第 10 至 12 项，或直接使用以下命令。
+N1OS v0.1.8 内置更新器和 n1 工具 1.0.1。原版 v0.1.7 需要[一次性接入](tools/README.zh-CN.md#原版-v017)。更新器从 [GitHub 工具通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 下载并使用系统内置的发布公钥验签。输入 `n1` 选择第 10 至 12 项，或直接使用以下命令。
 
 | 命令 | 用途 |
 | --- | --- |
