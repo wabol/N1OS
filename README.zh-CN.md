@@ -116,3 +116,5 @@ U 盘和 eMMC 各自在首次交互式登录时显示菜单。输入选项后按
 在装有 Docker 的 ARM64 电脑上，从干净的仓库目录执行 `bash build.sh`。产物位于 `dist/dev/`，镜像解压后为 3 GiB。构建使用 Debian 软件包和[固定版本的 N1 二级引导](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload)，无需个人 SSH 密钥。
 
 GitHub Actions 会构建镜像，在临时文件上演练安装，并用 QEMU 验证 USB 和 eMMC 启动、SSH 登录、密码策略、时区选择及维护菜单。推送版本标签（如 `v0.1.8`）后，流水线会将通过校验的镜像、校验文件和软件包清单发布到 Releases。
+
+分支推送或拉取请求只涉及 `.md` 文件、`docs/` 目录或 `.gitignore` 时，GitHub Actions 会跳过镜像构建。推送版本标签或[手动触发构建](https://github.com/wabol/N1OS/actions/workflows/image.yml)仍会执行完整流程。

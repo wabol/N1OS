@@ -116,3 +116,5 @@ If the zone changes, enter your current password when prompted by `sudo`. After 
 On an ARM64 machine with Docker, run `bash build.sh` from a fresh checkout. Find the compressed 3 GiB disk image and checksums in `dist/dev/`. The build uses Debian packages and a [pinned N1 U-Boot binary](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload). It requires no personal SSH key.
 
 GitHub Actions builds the image, rehearses installation on temporary files and uses QEMU to test USB and eMMC boot, SSH login, password policies, time zone selection and the maintenance menu. Pushing a version tag such as `v0.1.8` publishes the verified image, checksums and package list to Releases.
+
+Branch pushes and pull requests skip the image build when all changes are limited to `.md` files, `docs/` or `.gitignore`. Version tags and [manual builds](https://github.com/wabol/N1OS/actions/workflows/image.yml) still run the full workflow.
