@@ -66,7 +66,7 @@ When booting from USB, menu item 9 (`n1 emmc check`) runs preflight checks only.
 
 ### Updating n1 separately (v0.1.8 onwards)
 
-The v0.1.8 development image includes the updater. Stock v0.1.7 installations need [one-time setup](tools/README.md). The updater verifies downloads from the [GitHub tools channel](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) with the bundled release public key. Use menu items 10–12 or the following commands.
+N1OS v0.1.8 includes the updater and n1 tools 1.0.1. Stock v0.1.7 installations need [one-time setup](tools/README.md). The updater verifies downloads from the [GitHub tools channel](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) with the bundled release public key. Use menu items 10–12 or the following commands.
 
 | Command | Purpose |
 | --- | --- |
@@ -115,4 +115,4 @@ If the zone changes, enter your current password when prompted by `sudo`. After 
 
 On an ARM64 machine with Docker, run `bash build.sh` from a fresh checkout. Find the compressed 3 GiB disk image and checksums in `dist/dev/`. The build uses Debian packages and a [pinned N1 U-Boot binary](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload). It requires no personal SSH key.
 
-GitHub Actions builds the image, rehearses installation on temporary files and uses QEMU to test USB and eMMC boot, SSH login, password policies, time zone selection and the maintenance menu. Pushing a version tag such as `v0.1.7` publishes the verified image, checksums and package list to Releases.
+GitHub Actions builds the image, rehearses installation on temporary files and uses QEMU to test USB and eMMC boot, SSH login, password policies, time zone selection and the maintenance menu. Pushing a version tag such as `v0.1.8` publishes the verified image, checksums and package list to Releases.

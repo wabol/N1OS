@@ -1,6 +1,6 @@
 # n1 tools · 独立更新
 
-N1OS v0.1.8 开发版内置更新器。工具包在 [GitHub 独立通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 发布。首次接入前，请通过独立可信渠道核对专用 Ed25519 发布公钥指纹。
+N1OS v0.1.8 起内置更新器。工具包在 [GitHub 独立通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 发布。首次接入前，请通过独立可信渠道核对专用 Ed25519 发布公钥指纹。
 
 Release key fingerprint for the first bootstrap, to be verified independently
 

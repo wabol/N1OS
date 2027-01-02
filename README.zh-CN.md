@@ -66,7 +66,7 @@ U 盘和 eMMC 系统都内置了 `n1` 维护工具。登录后输入 `n1` 即可
 
 ### 单独更新 n1 工具（v0.1.8 起）
 
-v0.1.8 开发版已内置更新器。原版 v0.1.7 需要[一次性接入](tools/README.md)。更新器从 [GitHub 工具通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 下载并使用系统内置的发布公钥验签。输入 `n1` 选择第 10 至 12 项，或直接使用以下命令。
+N1OS v0.1.8 内置更新器和 n1 工具 1.0.1。原版 v0.1.7 需要[一次性接入](tools/README.md)。更新器从 [GitHub 工具通道](https://github.com/wabol/N1OS/releases/tag/n1-tools-stable) 下载并使用系统内置的发布公钥验签。输入 `n1` 选择第 10 至 12 项，或直接使用以下命令。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -115,4 +115,4 @@ U 盘和 eMMC 各自在首次交互式登录时显示菜单。输入选项后按
 
 在装有 Docker 的 ARM64 电脑上，从干净的仓库目录执行 `bash build.sh`。产物位于 `dist/dev/`，镜像解压后为 3 GiB。构建使用 Debian 软件包和[固定版本的 N1 二级引导](https://github.com/ophub/u-boot/tree/2b5c9f1307ba0dc281edcfbaeff89327e952d0eb/u-boot/amlogic/overload)，无需个人 SSH 密钥。
 
-GitHub Actions 会构建镜像，在临时文件上演练安装，并用 QEMU 验证 USB 和 eMMC 启动、SSH 登录、密码策略、时区选择及维护菜单。推送版本标签（如 `v0.1.7`）后，流水线会将通过校验的镜像、校验文件和软件包清单发布到 Releases。
+GitHub Actions 会构建镜像，在临时文件上演练安装，并用 QEMU 验证 USB 和 eMMC 启动、SSH 登录、密码策略、时区选择及维护菜单。推送版本标签（如 `v0.1.8`）后，流水线会将通过校验的镜像、校验文件和软件包清单发布到 Releases。
